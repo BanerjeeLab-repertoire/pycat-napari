@@ -173,6 +173,8 @@ named('vpt.measured_drift', 'pycat.toolbox.vpt.measured_drift:measure_and_apply_
 named('vpt.link_beads', 'pycat.toolbox.vpt.link_step:link_bead_populations', entity='bead',
       part_of='vpt.microrheology')
 named('vpt.drift', 'pycat.toolbox.vpt.measured_drift:measure_drift', entity='bead', part_of='vpt.microrheology')
+named('vpt.auto_link_distance', 'pycat.toolbox.vpt.linking:auto_linking_distance_um', entity='bead',
+      part_of='vpt.microrheology')
 named('vpt.drift_corrected', 'pycat.toolbox.vpt.measured_drift:drift_corrected_for_msd', entity='bead',
       part_of='vpt.microrheology')
 

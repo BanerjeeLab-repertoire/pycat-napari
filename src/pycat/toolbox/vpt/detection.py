@@ -23,6 +23,7 @@ from pycat.toolbox.vpt.artifacts import (  # noqa: F401
 from pycat.toolbox.vpt.linking import (  # noqa: F401
     estimate_linking_distance_um, assess_linking_conditions)
 from pycat.toolbox.vpt.gpu import blob_log_gpu, _gpu_build_id  # noqa: F401  (core path + re-export)
+from pycat.toolbox.vpt.subpixel import radial_symmetry_center, refine_centre  # noqa: F401 (re-exported)
 
 
 # ---------------------------------------------------------------------------
@@ -317,14 +318,7 @@ def score_beads_template(frame, coords, template_z, half=4, subpixel=False):
         q = np.array([pn[:half, :half].sum(), pn[:half, half + 1:].sum(),
                       pn[half + 1:, :half].sum(), pn[half + 1:, half + 1:].sum()])
         symmetry = float(1.0 - q.std() / (q.mean() + 1e-8))
-        yy, xx = float(y), float(x)
-        if subpixel:
-            ww = np.clip(p - pmn, 0, None)
-            s = ww.sum()
-            if s > 0:
-                gy, gx = np.mgrid[0:w, 0:w]
-                yy = (yi - half) + float((ww * gy).sum() / s)
-                xx = (xi - half) + float((ww * gx).sum() / s)
+        yy, xx = refine_centre(p, yi, xi, half) if subpixel else (float(y), float(x))
         out.append(dict(y=yy, x=xx, ncc=ncc, snr=snr, symmetry=symmetry,
                         amplitude=float(p[half, half]),
                         integrated_intensity=float(np.clip(p - pmn, 0, None).sum())))
