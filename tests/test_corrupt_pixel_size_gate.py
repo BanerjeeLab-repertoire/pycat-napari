@@ -58,3 +58,32 @@ def test_corrupt_already_rejected_is_detected():
     already = (dr.get('microns_per_pixel_sq') in (1, 1.0)
                and dr.get('pixel_size_from_metadata') is False)
     assert already is True
+
+
+def test_script_written_tiff_placeholder_scale_opens_the_gate(tmp_path):
+    """A TIFF saved by a script with no pixel size still carries XResolution = 1/1, unit NONE. bioio
+    reads that as 1.0 µm/px; it must NOT count as a calibration, or the pixel-size gate never opens and
+    every length/area is silently in pixels (found on the 2024 synthetic in-cellulo images). A file that
+    states a real unit keeps its scale."""
+    pytest.importorskip('bioio')
+    import numpy as np
+    import tifffile
+
+    from pycat.data.data_modules import BaseDataClass
+    from pycat.file_io.image_reader import open_image
+
+    placeholder = tmp_path / 'scripted.tif'
+    tifffile.imwrite(str(placeholder), np.zeros((32, 32), np.uint16))          # tifffile default: 1/1, NONE
+    calibrated = tmp_path / 'calibrated.tif'
+    tifffile.imwrite(str(calibrated), np.zeros((32, 32), np.uint16),
+                     resolution=(102400, 102400), resolutionunit='CENTIMETER')  # 0.0977 µm/px
+
+    dr = BaseDataClass()
+    dr.update_metadata(open_image(str(placeholder)))
+    assert dr.data_repository['pixel_size_from_metadata'] is False
+    assert dr.data_repository['microns_per_pixel_sq'] == 1
+
+    dr = BaseDataClass()
+    dr.update_metadata(open_image(str(calibrated)))
+    assert dr.data_repository['pixel_size_from_metadata'] is True
+    assert abs(dr.data_repository['microns_per_pixel_sq'] - 0.09765625 ** 2) < 1e-9

@@ -361,6 +361,10 @@ class BaseDataClass:
             # from **Abbe and Nyquist** and left deliberately loose (1 nm to 1 mm per pixel). Every
             # real instrument passes; only garbage fails.
             _implausible = None
+            # A script-written TIFF's placeholder tag (1/1, unit NONE) reads as 1.0 µm/px: no scale.
+            from pycat.utils.pixel_size import is_unitless_tiff_placeholder
+            if is_unitless_tiff_placeholder(image, x_resolution, y_resolution):
+                x_resolution = y_resolution = None
             if x_resolution is not None and y_resolution is not None:
                 from pycat.utils.pixel_size import (is_physically_plausible,
                                                     implausible_reason)

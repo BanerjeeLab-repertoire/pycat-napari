@@ -85,6 +85,10 @@ CORE_KEYS = {
     'channel',       # fluorophore / stain identity (free value from metadata)
     'spectral_bucket',   # coarse emission band: blue/green/red/far_red/unknown. The honest
                          # DAPI-vs-GFP discriminator when channel names collide (both "Fluorescence").
+    'channel_role',  # the channel's job in the cell workflow: 'segmentation' (outlines cells / nuclei)
+                     # or 'fluorescence' (the measured / condensate channel). Set at load — chosen in the
+                     # naming dialog or inferred — and carried to every image derived from it, so a
+                     # dropdown asks for "the fluorescence channel" instead of hunting a word in a name.
     'scale',         # calibrated / uncalibrated
     'provenance',    # raw / derived / segmentation / pycat-generated
     'purpose',       # what an annotation/drawing layer is FOR (open vocabulary)
@@ -105,6 +109,7 @@ CORE_VALUES = {
     # tried to invent one before this was noticed.
     'role': {'image', 'mask', 'labels', 'bead_stack', 'host_mask', 'roi',
              'annotation', 'result', 'overlay', 'reference'},
+    'channel_role': {'segmentation', 'fluorescence'},
     'target': {'condensate', 'cell', 'nucleus', 'punctum', 'bead', 'fibril',
                'chromatin', 'droplet', 'aggregate', 'background', 'field'},
     'layer_type': {'image', 'labels', 'points', 'shapes', 'tracks', 'vectors', 'surface'},
@@ -463,9 +468,13 @@ def mark_derived(new_layer, source_layer, via, produced_role=None):
             v = get_tag(source_layer, 'role')
             if v is not None:
                 tag_layer(new_layer, 'role', v, source='derived')
-        for k in ('modality', 'channel'):
+        # The channel's identity and job travel with it: an upscaled / preprocessed / background-removed
+        # copy of the GFP channel is still the GFP channel, still the fluorescence channel, and still the
+        # one designated as holding the condensates. A tag the operation itself already set (e.g. an op
+        # that declares its own target) is not overwritten.
+        for k in ('modality', 'channel', 'channel_role', 'spectral_bucket', 'target'):
             v = get_tag(source_layer, k)
-            if v is not None:
+            if v is not None and get_tag(new_layer, k) is None:
                 tag_layer(new_layer, k, v, source='derived')
         tag_layer(new_layer, 'provenance', 'derived', source='derived')
     return True

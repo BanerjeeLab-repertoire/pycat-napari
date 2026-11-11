@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from pycat.file_io.frame_store import max_projection
+
 from pycat.batch.steps._common import _get_data, _resolve_image_layer, _save_array
 from pycat.kernel import OperationService
 
@@ -152,7 +154,7 @@ def replay_tsivf_kinetics(state: dict, image_path: Path, params: dict, output_di
     stack = state.get('tsivf_stack')
     if labels is not None and stack is not None:
         tracked = OperationService.produce('ts_track_relabel', {'label_stack': labels, 'linked_df': linked})
-        footprint = np.asarray(tracked).max(axis=0).astype(np.uint32)       # track_id + 1 (0 = none)
+        footprint = max_projection(tracked).astype(np.uint32)              # track_id + 1 (0 = none)
         _save_array(OperationService.produce(
             'cell_timeseries.time_average', {'stack': stack}), output_dir / f'{stem}_measured_image.tiff')
         _save_array(footprint, output_dir / f'{stem}_droplet_labels.tiff')

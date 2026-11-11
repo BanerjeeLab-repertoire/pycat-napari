@@ -336,7 +336,8 @@ def _add_export_timeseries_video(ui_instance, layout=None, separate_widget=False
             napari_show_warning("Video export requires a 3D (T, H, W) stack layer.")
             return
 
-        default_name = f"{layer_name.replace(' ', '_')}.mp4"
+        from pycat.file_io.channel_display_names import output_stem
+        default_name = f"{output_stem(layer)}.mp4"
         save_path, _ = QFileDialog.getSaveFileName(
             None, "Export Video As", default_name, "MP4 Video (*.mp4)"
         )

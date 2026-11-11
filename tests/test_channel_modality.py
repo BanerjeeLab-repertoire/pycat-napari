@@ -97,14 +97,18 @@ def test_filename_cleaning_strips_micromanager_and_ome():
     assert clean("Image 3-OME TIFF-Export-01.ome") is None
 
 
-def test_derive_name_prefers_modality_and_builds_sample_modality():
+def test_derive_name_is_the_channel_not_the_file():
+    # The layer name is the short channel label; the file lives in layer.metadata['full_name'].
     _, derive = _load_helpers()
     info = [{'source': 'pixels', 'label': 'Brightfield'}]
-    # sample + modality
-    assert derive("polyA 3 mgpmL - 1000 mM LiCl_3_MMStack_Pos0.ome",
-                  channel_infos=info) == "polyA-Brightfield"
-    # useless filename → modality identity alone
+    assert derive("polyA 3 mgpmL - 1000 mM LiCl_3_MMStack_Pos0.ome", channel_infos=info) == "Brightfield"
     assert derive("Image 3-OME TIFF-Export-01.ome", channel_infos=info) == "Brightfield"
+    # a pixel-measured 'Fluorescence' says nothing about WHICH channel -> the sample name instead
+    assert derive("polyA 3 mgpmL - 1000 mM LiCl_3_MMStack_Pos0.ome",
+                  channel_infos=[{'source': 'pixels', 'label': 'Fluorescence'}]) == "polyA"
+    # the experimenter's channel word in the filename beats a metadata wavelength label
+    assert derive("cells_GFP", channel_infos=[{'source': 'wavelength', 'label': '488'}]) == "GFP"
+    assert derive("cells", channel_infos=[{'source': 'wavelength', 'label': '488'}]) == "488"
 
 
 def test_positional_guess_is_not_treated_as_identity():
@@ -122,3 +126,28 @@ def test_confidence_gate_logic():
     assert gate([{'source': 'pixels'}, {'source': 'pixels'}]) is True
     assert gate([{'source': 'name'}, {'source': 'position'}]) is False
     assert gate([]) is False
+
+
+def test_channel_word_is_the_layer_name():
+    # The channel is what tells one sample's files apart; naming used to cut at the first hyphen
+    # and keep 'In_Cell' / 'im' for every channel, so DAPI and GFP loaded under the same name.
+    clean, derive = _load_helpers()
+    assert derive("In Cell 1-DAPI") == "DAPI"
+    assert derive("In Cell 1-GFP") == "GFP"
+    assert derive("im-6-FUS-PLD-10-RG5Dt40_Ch1") == "Ch1"
+    assert derive("In Cell 1-DAPI", is_mask=True) == "DAPI Mask"
+    # 'GFP' is a whole token, never found inside another word
+    assert derive("EGFP_cells") == "EGFP"
+    # a bare hyphen is not a parameter break, so a sample-only name keeps its sample
+    assert clean("im-6-FUS-PLD-10-RG5Dt40") == "im-6-FUS-PLD-10-RG5Dt40"
+
+
+def test_name_keeps_the_token_that_differs_from_folder_partners(tmp_path):
+    # A channel word PyCAT doesn't know is still kept when it is the one token that differs
+    # from a partner file in the same folder; a numeric difference is another image, not a channel.
+    _, derive = _load_helpers()
+    for f in ("Sample 2-red.tif", "Sample 2-farside.tif", "Sample 3-red.tif"):
+        (tmp_path / f).write_bytes(b"")
+    p = tmp_path / "Sample 2-red.tif"
+    assert derive("Sample 2-red", str(p)) == "red"
+    assert derive("Sample 2-farside", str(tmp_path / "Sample 2-farside.tif")) == "farside"

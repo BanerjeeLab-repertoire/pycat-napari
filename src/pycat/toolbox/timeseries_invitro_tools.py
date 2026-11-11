@@ -33,6 +33,7 @@ from __future__ import annotations
 from typing import Optional, Callable, List, Dict, Any
 
 import numpy as np
+from pycat.file_io.frame_store import new_frame_stack
 import pandas as pd
 
 from pycat.utils.tag_registry import tags_layer
@@ -159,7 +160,7 @@ def segment_stack_per_frame(
             last_label = lab
         if out is None:
             H, W = lab.shape
-            out = np.zeros((n_frames, H, W), dtype=dtype)
+            out = new_frame_stack((n_frames, H, W), dtype)     # on disk when large (file_io.frame_store)
         if 0 <= t < out.shape[0]:
             out[t] = lab
         done += 1
@@ -187,7 +188,7 @@ def _segment_stack_threaded(stack_like, segment_frame_fn, n_frames, n_workers, p
             t, fut = pending.popleft()
             lab = np.asarray(fut.result()).astype(dtype)
             if out is None:
-                out = np.zeros((n_frames,) + lab.shape, dtype=dtype)
+                out = new_frame_stack((n_frames,) + lab.shape, dtype)
             if 0 <= t < out.shape[0]:
                 out[t] = lab
             done += 1
@@ -619,7 +620,7 @@ def relabel_stack_by_track(
     condensate keeps one colour through the movie — the visual counterpart of
     the linking, and the basis for plot↔layer brushing later.
     """
-    out = np.zeros_like(label_stack, dtype=np.int32)
+    out = new_frame_stack(label_stack.shape, np.int32)      # on disk when large, like its input
     if linked_df is None or 'track_id' not in linked_df.columns:
         return label_stack.astype(np.int32)
     for t, g in linked_df.groupby('frame'):

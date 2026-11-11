@@ -112,7 +112,10 @@ def _match_fluorophore_name(name: Optional[str]) -> Optional[tuple[str, str]]:
     for pattern, label, bucket in _FLUOROPHORE_PATTERNS:
         if re.search(pattern, name_lower):
             return label, bucket
-    return None
+    # Everything the table above does not list — any '<x>FP<n>' protein, every numbered dye family, sensors,
+    # named stains — from the shared registry, so the reader and the layer names recognise the same reporters.
+    from pycat.utils.reporters import reporter_band
+    return reporter_band(name)
 
 
 _GENERIC_STEM_TOKENS = frozenset({

@@ -19,7 +19,6 @@
     "The keys are '<ui_module>.<field>'. A field with no entry here is simply not autopopulated,",
     "which is the correct behaviour for anything genuinely ambiguous."
   ],
-
   "common.raw_image": {
     "role": "image",
     "provenance": "raw",
@@ -41,11 +40,17 @@
     "prefer": "newest",
     "why": "The most recent labelled objects."
   },
-
   "cell_segmentation.input_image": {
     "role": "image",
+    "channel_role": "segmentation",
+    "op": [
+      null,
+      "upscale",
+      "crop",
+      "register"
+    ],
     "prefer": "newest",
-    "why": "Cellpose runs on the preprocessed image if there is one, otherwise the raw."
+    "why": "Cellpose runs on the SEGMENTATION channel (the one that outlines cells / nuclei) -- the newest copy of it whose intensities are intact (raw, or only upscaled / cropped / registered). Found by the channel_role tag set at load, whatever the channel is called (DAPI, Ch1, Hoechst ...)."
   },
   "cell_segmentation.cell_labels": {
     "role": "labels",
@@ -53,7 +58,6 @@
     "prefer": "newest",
     "why": "The cell labels -- tagged target=cell by cellpose or multi_otsu."
   },
-
   "puncta_analysis.input_image": {
     "role": "image",
     "prefer": "newest",
@@ -71,7 +75,6 @@
     "prefer": "newest",
     "why": "The puncta mask -- a LABELS layer (puncta_filter / subcellular_segment produce role=labels, target=punctum), not a binary mask. Querying role=mask here matched nothing."
   },
-
   "vpt.bead_stack": {
     "role": "bead_stack",
     "why": "The bead movie. There is normally exactly one, so no preference is needed -- and if there are two, the user should choose."
@@ -81,35 +84,30 @@
     "prefer": "newest",
     "why": "The condensate the beads are inside."
   },
-
   "brightfield.input_image": {
     "role": "image",
     "modality": "brightfield",
     "prefer": "newest",
     "why": "A brightfield image -- DARK objects on a bright field. The tag matters: running the brightfield path on a fluorescence image gives plausible-looking nonsense."
   },
-
   "brightfield.condensate_mask": {
     "role": "labels",
     "target": "condensate",
     "prefer": "newest",
     "why": "The condensate / droplet mask from brightfield segmentation (segment_bf_condensates produces role=labels, target=condensate). target=condensate discriminates it from a co-existing cell mask, so the analysis panels never run on the wrong labels."
   },
-
   "invitro_fluor.input_image": {
     "role": "image",
     "target": "condensate",
     "prefer": "newest",
     "why": "The fluorescence channel that CONTAINS the condensates. Only a channel the user has designated (opt-in, remembered per acquisition layout) carries target=condensate -- so this matches the right channel regardless of load order. If NOTHING is designated there is deliberately no match: the dropdown stays for the user rather than silently defaulting to whichever channel (e.g. DAPI) loaded first, which is the bug this fixes."
   },
-
   "invitro_fluor.droplet_mask": {
     "role": "labels",
     "target": "condensate",
     "prefer": "newest",
     "why": "The in-vitro fluorescence droplet mask (segment_ivf_droplets produces role=labels, target=condensate). target=condensate discriminates it from a cell mask; the analysis panels measure the droplets they just segmented."
   },
-
   "colocalization.channel_a": {
     "role": "mask",
     "why": "The first channel's mask. NO preference: with two channels present, choosing one would be a coin flip -- and a colocalization run on the wrong pairing gives a number that looks fine."
@@ -117,5 +115,47 @@
   "colocalization.channel_b": {
     "role": "mask",
     "why": "The second channel's mask. Deliberately ambiguous for the same reason."
+  },
+  "cell_segmentation.condensate_input": {
+    "role": "image",
+    "op": "bg_removal_enhanced",
+    "prefer": "newest",
+    "why": "Condensate segmentation runs on the enhanced background-removed image."
+  },
+  "cell_segmentation.fluorescence_image": {
+    "role": "image",
+    "channel_role": "fluorescence",
+    "op": [
+      null,
+      "upscale",
+      "crop",
+      "register"
+    ],
+    "prefer": "newest",
+    "why": "The FLUORESCENCE channel with its intensities intact (raw, or only upscaled / cropped / registered, not preprocessed), found by the channel_role tag -- whatever the channel is called (GFP, mNeonGreen, Ch2 ...)."
+  },
+  "cell_analysis.measure_image": {
+    "role": "image",
+    "channel_role": "fluorescence",
+    "op": [
+      null,
+      "upscale",
+      "crop",
+      "register"
+    ],
+    "prefer": "newest",
+    "why": "Cell intensities are measured on the fluorescence channel with intact intensities -- never a preprocessed copy, whose intensities were rescaled."
+  },
+  "puncta_analysis.measure_image": {
+    "role": "image",
+    "channel_role": "fluorescence",
+    "op": [
+      null,
+      "upscale",
+      "crop",
+      "register"
+    ],
+    "prefer": "newest",
+    "why": "Puncta intensities are measured on the fluorescence channel with intact intensities -- never a preprocessed copy, whose intensities were rescaled."
   }
 }

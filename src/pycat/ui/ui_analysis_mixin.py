@@ -37,7 +37,7 @@ class _AnalysisWidgetsMixin:
         cell_segmentation_dropdown_labels = self._layer_row(cell_segmentation_layout, 'Select Mask Layer for Cell Analysis:', napari.layers.Labels, name_hint='Cellpose Segmentation', binding='cell_segmentation.cell_labels')
         cell_segmentation_dropdown_omit = self._layer_row(cell_segmentation_layout, 'Select Mask Layer to Omit:', napari.layers.Labels, optional=True)
         cell_segmentation_dropdown_omit.insertItem(0, "None")
-        cell_segmentation_dropdown_images = self._layer_row(cell_segmentation_layout, 'Select Image for Cell Analysis:', napari.layers.Image, name_hint='Upscaled Fluorescence')
+        cell_segmentation_dropdown_images = self._layer_row(cell_segmentation_layout, 'Select Image for Cell Analysis:', napari.layers.Image, name_hint='Upscaled Fluorescence', binding='cell_analysis.measure_image')
         # Measuring intensities on an UPSCALED image is not defensible: the
         # interpolated pixels carry no new photons, so the statistics are
         # pseudoreplicated (reported SEM ~1.5x too confident) and small objects are
@@ -103,7 +103,7 @@ class _AnalysisWidgetsMixin:
             napari.layers.Labels, name_hint='Refined Puncta', binding='puncta_analysis.puncta_mask')
         puncta_measure_dropdown_images = self._layer_row(
             measure_puncta_layout, 'Select Image for Puncta Measurement:',
-            napari.layers.Image, name_hint='Upscaled Fluorescence')
+            napari.layers.Image, name_hint='Upscaled Fluorescence', binding='puncta_analysis.measure_image')
         from qtpy.QtWidgets import QCheckBox
         filter_irregular_cb = QCheckBox("Filter irregular objects")
         filter_irregular_cb.setChecked(True)

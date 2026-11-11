@@ -531,8 +531,8 @@ class _SegmentationWidgetsMixin:
         """Add a widget for subcellular object segmentation, optionally in a separate dock."""
         process_cells_layout = QVBoxLayout()
         self.add_text_label(process_cells_layout, 'Subcellular Object Segmentation', bold=True)
-        process_cells_image1_dropdown = self._layer_row(process_cells_layout, 'Select Pre-Processed Image to Segment:', napari.layers.Image, name_hint='Enhanced Background Removed')
-        process_cells_image2_dropdown = self._layer_row(process_cells_layout, 'Select Fluorescence Image to Process:', napari.layers.Image, name_hint='Upscaled Fluorescence')
+        process_cells_image1_dropdown = self._layer_row(process_cells_layout, 'Select Pre-Processed Image to Segment:', napari.layers.Image, name_hint='Enhanced Background Removed', binding='cell_segmentation.condensate_input')
+        process_cells_image2_dropdown = self._layer_row(process_cells_layout, 'Select Fluorescence Image to Process:', napari.layers.Image, name_hint='Upscaled Fluorescence', binding='cell_segmentation.fluorescence_image')
 
         # Refinement parameters (min spot radius, kurtosis/SNR/intensity/area thresholds, and
         # the punctate-gate controls) — see _build_condensate_refinement_params_group.

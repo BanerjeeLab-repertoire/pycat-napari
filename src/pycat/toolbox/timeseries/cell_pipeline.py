@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
+from pycat.file_io.frame_store import new_frame_stack
 import pandas as pd
 import skimage as sk
 
@@ -180,7 +181,7 @@ def _run_frames(stack, cells, frames, window, kw, mpp, n_workers, progress, canc
 def _relabel_by_track(labels_stack, per_condensate, frames):
     """Each frame's labels repainted with track_id + 1, so one condensate keeps one value through time."""
     n_tracks = int(per_condensate['track_id'].max()) + 2 if per_condensate is not None and len(per_condensate)         and 'track_id' in per_condensate else 1
-    out = np.zeros(labels_stack.shape, np.uint16 if n_tracks < 65535 else np.int32)
+    out = new_frame_stack(labels_stack.shape, np.uint16 if n_tracks < 65535 else np.int32)   # disk when large
     if per_condensate is None or not len(per_condensate) or 'track_id' not in per_condensate:
         return out
     for i, t in enumerate(frames):
@@ -220,7 +221,7 @@ def analyze_cell_timeseries(stack, cell_labels, ball_radius, window_size, *, fra
               contrast_floor=contrast_floor, contrast_floor_on=contrast_floor_on,
               suppress_foreground=suppress_foreground, suppression_params=suppression_params)
 
-    labels_stack = np.zeros((len(frames), y1 - y0, x1 - x0), np.uint16)   # per-frame ids (thousands at most)
+    labels_stack = new_frame_stack((len(frames), y1 - y0, x1 - x0), np.uint16)   # per-frame ids; disk when large
     index = {t: i for i, t in enumerate(frames)}
     cell_rows, cond_rows = [], []
     for t, labels, crow, conds in _run_frames(stack, cells, frames, window, kw, microns_per_pixel,

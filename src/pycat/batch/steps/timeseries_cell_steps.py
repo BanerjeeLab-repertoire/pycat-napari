@@ -115,4 +115,9 @@ def write_outputs(result, cells, average, stack, image_path, output_dir, source=
     _save_array(np.asarray(avg, dtype=np.float32), out / f'{stem}_measured_image.tiff')
     cells2d = np.asarray(cells) if np.ndim(cells) == 2 else np.asarray(cells).max(axis=0)
     _save_array(cells2d.astype(np.uint32), out / f'{stem}_labeled_cells.tiff')
-    tifffile.imwrite(out / f'{stem}_condensate_tracks.tiff', result.condensate_labels, compression='zlib')
+    tracks = result.condensate_labels
+    if isinstance(tracks, np.ndarray):
+        tifffile.imwrite(out / f'{stem}_condensate_tracks.tiff', tracks, compression='zlib')
+    else:                                   # an on-disk FrameStore: frame by frame -- the same bytes
+        tifffile.imwrite(out / f'{stem}_condensate_tracks.tiff', (tracks[t] for t in range(len(tracks))),
+                         shape=tracks.shape, dtype=tracks.dtype, compression='zlib')

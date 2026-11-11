@@ -294,8 +294,8 @@ def brush_ready_kinetics(linked: pd.DataFrame, kin_df: pd.DataFrame, channel: st
 
 
 def short_channel_name(layer_name):
-    """'sub-HHrz-Trial-4 C0-488 Stack' -> 'C0-488': the channel part of a PyCAT stack layer name, so result
+    """'C0-488 Stack' (or the older 'sub-HHrz-Trial-4 C0-488 Stack') -> 'C0-488'; 'C1 Stack' -> 'C1': the channel part of a PyCAT stack layer name, so result
     columns read ``net_C0_488`` instead of ``net_sub_HHrz_Trial_4_C0_488_Stack``. The full name if none.
     (Here, not in the panel, so batch replay can name channels the way the panel does.)"""
-    m = re.search(r'(?:^|\s)(C\d+-[^\s\[\]]+)', str(layer_name))
+    m = re.search(r'(?:^|\s)(C\d+(?:-[^\s\[\]]+)?)(?=\s|$)', str(layer_name))
     return m.group(1) if m else str(layer_name)

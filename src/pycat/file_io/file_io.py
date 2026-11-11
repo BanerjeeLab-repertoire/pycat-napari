@@ -80,6 +80,7 @@ from pycat.utils.frame_interval import record_time_axis
 from pycat.toolbox.image_processing_tools import apply_rescale_intensity
 from pycat.file_io.stack_access import to_unit_float32
 from pycat.file_io.multidim_io import _ZarrTZYX, _ZarrZYX
+from pycat.file_io.channel_display_names import single_channel_role, stamp_full_name
 
 
 def _clean_filename_token(stem):
@@ -97,8 +98,10 @@ def _clean_filename_token(stem):
       * strip a generic export prefix like 'Image 3-OME TIFF-Export-01' → nothing
         useful, so fall through to a positional name;
       * take the leading sample token before the first concentration/parameter
-        block (the part before ' - ' or a run of numbers+units), so
-        'polyA 3 mgpmL - 1000 mM LiCl ...' → 'polyA'.
+        block (the part before a SPACED ' - ' or a run of numbers+units), so
+        'polyA 3 mgpmL - 1000 mM LiCl ...' → 'polyA'. A bare hyphen is NOT a
+        parameter break: 'im-6-FUS-PLD-10-RG5Dt40_Ch1' keeps its sample (it was cut
+        to 'im', the one token every channel of that sample shares).
 
     Returns a cleaned token, or None if nothing meaningful survives.
     """
@@ -118,9 +121,9 @@ def _clean_filename_token(stem):
        _re.match(r'^\s*(export|snap|img|image|untitled)[\s_\-]*\d*\s*$', s, flags=_re.IGNORECASE):
         return None
 
-    # Take the sample token before the first ' - ' parameter block (concentrations,
-    # salts, buffers), which belong in provenance, not the layer name.
-    head = _re.split(r'\s*-\s*', s)[0].strip()
+    # Take the sample token before the first SPACED ' - ' parameter block
+    # (concentrations, salts, buffers), which belong in provenance, not the layer name.
+    head = _re.split(r'\s+-\s+', s)[0].strip()
     # If the head still starts with a clear sample word followed by a number+unit
     # (e.g. 'polyA 3 mgpmL'), keep only the leading word(s) before the first
     # numeric-with-unit token.
@@ -131,54 +134,52 @@ def _clean_filename_token(stem):
     # Trim any trailing run index the user didn't intend ('sample_3' → 'sample').
     head = _re.sub(r'[_\s]+\d+$', '', head).strip()
     # Collapse whitespace/underscores to a single separator.
-    head = _re.sub(r'[\s_]+', '_', head).strip('_')
+    head = _re.sub(r'[\s_]+', '_', head).strip('_-')
 
     return head or None
 
 
 def derive_layer_name(base_file_name, file_path=None, channel_infos=None,
                       is_mask=False):
-    """Build a meaningful layer name from channel IDENTITY and a cleaned filename.
+    """The SHORT layer name for a single-channel load: the channel, not the file.
+
+    The layer list and every dropdown want what people call their channels by — the reporter
+    (DAPI / GFP / Cy5) or the channel tag (Ch1 / Ch2). The explicit name (source file + channel) is
+    kept in ``layer.metadata['full_name']`` and outputs are rooted on the source file stem, so the
+    visible name does not have to carry it (see ``channel_display_names``).
 
     Precedence (highest first):
-      1. Channel identity — a fluorophore/modality label from metadata OR from
-         pixel-measured modality (fluorescence/brightfield/DIC/phase). This is what
-         the channel actually IS, and it takes precedence over the filename.
-      2. A cleaned filename token (sample identity, with MicroManager/OME cruft and
-         acquisition parameters stripped — those go to the provenance JSON).
-      3. The generic role word as a last resort.
-
-    A single-channel result reads like 'polyA-Brightfield' (sample + modality). The
-    full original filename is attached to the layer as a tooltip by the caller.
+      1. A channel word in the filename ('In Cell 1-DAPI' -> 'DAPI', '..._Ch1' -> 'Ch1') — the
+         experimenter's own statement of what the channel is.
+      2. An evidence-backed channel label from the reader (metadata name / wavelength, a name the user
+         gave this layout, a measured transmitted modality). A positional guess is never used.
+      3. The word that differs from a partner file in the same folder ('Sample 2-red' next to
+         'Sample 2-farside' -> 'red').
+      4. The cleaned filename (sample identity), when nothing names the channel.
+      5. The generic role word as a last resort.
     """
     import os as _os
+
+    from pycat.file_io.channel_display_names import (
+        channel_token,
+        evidence_label,
+        sibling_token,
+    )
     raw_stem = base_file_name or (
         _os.path.splitext(_os.path.basename(file_path))[0] if file_path else None)
-    stem = _clean_filename_token(raw_stem)
-
-    # A confident channel label: from metadata NAME/WAVELENGTH, or from the
-    # pixel-measured modality. A positional guess ('C0-Blue') is NOT identity.
-    label = None
     infos = channel_infos or []
-    if infos:
-        ci = infos[0] if isinstance(infos, (list, tuple)) else infos
-        try:
-            if ci.get('source') in ('name', 'wavelength', 'pixels') and ci.get('label'):
-                label = ci['label']
-        except AttributeError:
-            pass
+    info = (infos[0] if isinstance(infos, (list, tuple)) else infos) if infos else None
+    try:
+        label = evidence_label(info)
+    except AttributeError:
+        label = None
 
+    name = (channel_token(raw_stem) or label
+            or (sibling_token(file_path) if file_path and raw_stem else None)
+            or _clean_filename_token(raw_stem))
     suffix = ' Mask' if is_mask else ''
-    if stem and label:
-        # sample + identity, e.g. 'polyA-Brightfield' — unless the stem already
-        # names the modality/fluorophore.
-        if label.lower() not in stem.lower():
-            return f"{stem}-{label}{suffix}"
-        return f"{stem}{suffix}"
-    if stem:
-        return f"{stem}{suffix}"
-    if label:
-        return f"{label}{suffix}"
+    if name:
+        return f"{name}{suffix}"
     return ("Mask Layer" if is_mask else "Fluorescence Image")
 
 
@@ -402,7 +403,12 @@ class FileIOClass(_LoadingMixin, _SessionActionsMixin, _DialogsMixin, _ProgressM
                     _src = 'OME-XML'
                     if _rec is None:
                         _rec = _tiff_pixel_size_um(file_path); _src = 'TIFF tags'
-                    if _rec is not None:
+                    # The sentinel can also mean update_metadata REJECTED the file's scale as
+                    # physically impossible -- re-reading the same corrupt tag here put it straight
+                    # back, marked "from metadata", and the pixel-size gate never opened (a 1240 µm/px
+                    # tag was applied as-is). Recover only a scale a microscope could produce.
+                    from pycat.utils.pixel_size import is_physically_plausible
+                    if _rec is not None and is_physically_plausible(_rec):
                         _dr['microns_per_pixel_sq'] = _rec * _rec
                         _dr['pixel_size_from_metadata'] = True
                         debug_log(f"file_io: pixel size {_rec:.6f} µm/px recovered "
@@ -460,6 +466,7 @@ class FileIOClass(_LoadingMixin, _SessionActionsMixin, _DialogsMixin, _ProgressM
                 getattr(self, 'base_file_name', None), file_path,
                 getattr(self, '_last_channel_info', None))
             self.load_into_viewer(fluorescence_image, name=_name)
+            stamp_full_name(self.viewer.layers[-1], file_path, _name, single_channel_role(_name))
 
         # Attach the FULL original filename to every layer we just loaded, as a
         # tooltip/metadata. The layer NAME is the short cleaned identity
@@ -924,6 +931,7 @@ class FileIOClass(_LoadingMixin, _SessionActionsMixin, _DialogsMixin, _ProgressM
             _mask_name = derive_layer_name(
                 getattr(self, 'base_file_name', None), file_path, is_mask=True)
             self.load_into_viewer(mask_image, name=_mask_name, is_mask=True)
+            stamp_full_name(self.viewer.layers[-1], file_path, _mask_name)
 
 
     def _tag_channel_identity(self, info, channel_num, is_condensate=False):
@@ -935,7 +943,7 @@ class FileIOClass(_LoadingMixin, _SessionActionsMixin, _DialogsMixin, _ProgressM
           * ``target=condensate`` -- ONLY when a persisted designation says this channel index is the
             condensate one (opt-in memory). Never inferred otherwise.
 
-        Identity tags use source='metadata' when the info came from real metadata, else 'inferred'.
+        Identity tags use source='from_metadata' when the info came from acquisition metadata (name / wavelength), else 'inferred'.
         The condensate designation is source='user_set' (it originated from an explicit user choice),
         so it LOCKS the key and won't be clobbered by later inference.
         """
@@ -957,7 +965,7 @@ class FileIOClass(_LoadingMixin, _SessionActionsMixin, _DialogsMixin, _ProgressM
 
         label = (info or {}).get('label')
         bucket = (info or {}).get('bucket')
-        src = 'metadata' if (info or {}).get('source') not in (None, 'position') else 'inferred'
+        src = 'from_metadata' if (info or {}).get('source') in ('name', 'wavelength') else 'inferred'
         if label:
             tag_layer(layer, 'channel', str(label), source=src)
         if bucket:

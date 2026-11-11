@@ -568,3 +568,35 @@ def read_plane(image, *, path=None, scene=None, t=0, c=0, z=0, dtype=None):
         plane = plane.astype(dtype, copy=False)
 
     return plane
+
+
+def read_plane_samples(image, *, path=None, scene=None, t=0, c=0, z=0):
+    """**One YX plane with its RGB samples: (Y, X, S).** For a file whose ``S`` (samples) axis is > 1.
+
+    ``read_plane`` asks for ``"YX"`` and so gets ONE sample of an RGB pixel -- the red of a PNG, the
+    first of a three-sample TIFF -- and the other colours were silently dropped. A single-page TIFF
+    is read with tifffile (the page holds every sample; see ``read_plane`` on why TIFF pixels avoid
+    BioIO); anything else through BioIO's lazy API, one plane."""
+    import numpy as np
+
+    if scene is not None:
+        image.set_scene(scene)
+    if path is not None:
+        from pycat.file_io.tiff_planes import is_tiff
+        if is_tiff(path):
+            try:
+                import tifffile
+                with tifffile.TiffFile(str(path)) as handle:
+                    series = handle.series[0]
+                    axes = series.axes
+                    if 'S' in axes and len(series.pages) == 1:
+                        arr = np.moveaxis(np.asarray(series.asarray()), axes.index('S'), -1)
+                        while arr.ndim > 3:
+                            arr = arr[0]
+                        return arr
+            except Exception:  # broad-ok: optional_probe -- fall back to BioIO below
+                pass
+    lazy = image.get_image_dask_data("YXS", T=int(t), C=int(c), Z=int(z))
+    if hasattr(lazy, 'compute'):
+        lazy = lazy.compute()
+    return np.asarray(lazy)
