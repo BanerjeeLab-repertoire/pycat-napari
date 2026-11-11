@@ -328,7 +328,9 @@ _FILE_LINE_CEILINGS = {
     # Excluding neighbours outright (with a capped-growth fallback if exclusion leaves the ring too thin, and
     # a matching fast-path window pad so the two filters cannot silently diverge) fixes the contamination
     # itself instead of resisting it statistically. Another real, documented behaviour fix.
-    "toolbox/segmentation/puncta_refinement.py": 769,
+    # 769 -> 718: the two contrast tests (`_robust_bg`, `_snr_conditions`) moved to refinement_contrast.py
+    # when they gained the `object_contrast` option (irregular condensates).
+    "toolbox/segmentation/puncta_refinement.py": 718,
     # vpt_ui.py: 2458 -> 1778 (panels) -> 1375 (napari) -> 1246 (table) -> 1139 (msd) as the four
     # adapter modules absorbed its responsibilities (decomposition steps 2-3). A 54% reduction. The
     # ratchet moving DOWN is the point — the file cannot grow back to where it was.

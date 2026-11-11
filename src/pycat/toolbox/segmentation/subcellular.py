@@ -96,7 +96,7 @@ def segment_subcellular_objects(original_image, pre_processed_image, cell_mask, 
                                 multiscale=True, boundary_refit=True, refit_level=0.5,
                                 boundary_mode='level', boundary_source=None, second_pass=False,
                                 transfected_route=False, ring_rejection=False, ring_rejected=None,
-                                scale_reconciliation=False):
+                                scale_reconciliation=False, object_contrast=False):
     """
     Segments and refines subcellular objects within a specified cell mask from microscopy images.
     The function uses pre-processed images and cell-specific metrics to remove background, enhance
@@ -326,7 +326,8 @@ def segment_subcellular_objects(original_image, pre_processed_image, cell_mask, 
             local_snr_threshold=local_snr_threshold,
             global_snr_threshold=global_snr_threshold,
             intensity_hwhm_scale=intensity_hwhm_scale,
-            max_area_fraction=max_area_fraction)
+            max_area_fraction=max_area_fraction,
+            object_contrast=object_contrast)
         refined_puncta_mask_crop = puncta_refinement_func(
             orig_crop, proc_crop, puncta_mask_crop, mask_crop,
             min_spot_radius=min_spot_radius, fast=refine_fast,
@@ -432,7 +433,8 @@ CELLULAR_2D_SETTINGS = dict(
     intensity_hwhm_scale=1.17, max_area_fraction=0.25, min_spot_radius=2,
     punctate_gate=True, punctate_gate_sigma=5.0, punctate_gate_abs_sigma=3.0,
     multiscale=True, boundary_refit=True, refit_level=0.5, boundary_mode='regional',
-    second_pass=True, transfected_route=True, ring_rejection=True, scale_reconciliation=True)
+    second_pass=True, transfected_route=True, ring_rejection=True, scale_reconciliation=True,
+    object_contrast=False)
 
 
 def segment_condensates_in_cells(original_image, pre_processed_image, cell_masks, ball_radius, cell_df=None,
@@ -494,7 +496,7 @@ def run_segment_subcellular_objects(pre_processed_image_layer, original_image_la
                                     boundary_mode='regional', second_pass=True,
                                     transfected_route=True, ring_rejection=True,
                                     contrast_floor_on=True, contrast_floor=None,
-                                    scale_reconciliation=True):
+                                    scale_reconciliation=True, object_contrast=False):
     """
     Orchestrates the segmentation and refinement of subcellular objects across all cells
     in an image. It utilizes the napari viewer for visualization and operates on pre-processed
@@ -568,7 +570,7 @@ def run_segment_subcellular_objects(pre_processed_image_layer, original_image_la
          'punctate_gate_abs_sigma': punctate_gate_abs_sigma, 'multiscale': multiscale,
          'boundary_refit': boundary_refit, 'refit_level': refit_level, 'boundary_mode': boundary_mode,
          'second_pass': second_pass, 'transfected_route': transfected_route, 'ring_rejection': ring_rejection,
-         'scale_reconciliation': scale_reconciliation})
+         'scale_reconciliation': scale_reconciliation, 'object_contrast': object_contrast})
     total_puncta_mask, total_refined_puncta_mask = seg['puncta'], seg['refined']
     ring_rejected = seg['ring_rejected']
 

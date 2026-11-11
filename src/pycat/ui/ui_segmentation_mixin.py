@@ -78,6 +78,16 @@ def _add_object_scale_controls(params_layout, widgets, make_spinbox):
         "Boundary level contour for every object.")
     params_layout.addRow(widgets['regional_boundaries'])
 
+    widgets['object_contrast'] = QCheckBox("Contrast on the object itself (irregular condensates)")
+    widgets['object_contrast'].setChecked(False)
+    widgets['object_contrast'].setToolTip(
+        "Measures the global contrast test on the object itself instead of the object grown by a "
+        "margin. The margin adds background in proportion to an object's outline, so it dilutes a "
+        "thin or lobed condensate's contrast far more than a round one's and drops real irregular "
+        "condensates. For irregular condensates, check this and uncheck Regional boundaries; leave "
+        "it unchecked for round (small or large) condensates.")
+    params_layout.addRow(widgets['object_contrast'])
+
     widgets['second_pass'] = QCheckBox("Second pass for dim objects beside bright ones")
     widgets['second_pass'].setChecked(True)
     widgets['second_pass'].setToolTip(
@@ -540,6 +550,7 @@ class _SegmentationWidgetsMixin:
         boundary_refit_cb = _rp['boundary_refit']
         refit_level_spin = _rp['refit_level']
         regional_cb = _rp['regional_boundaries']
+        object_contrast_cb = _rp['object_contrast']
         second_pass_cb = _rp['second_pass']
         ring_cb = _rp['ring_rejection']
 
@@ -581,6 +592,7 @@ class _SegmentationWidgetsMixin:
                 boundary_refit=boundary_refit_cb.isChecked(),
                 refit_level=refit_level_spin.value(),
                 boundary_mode='regional' if regional_cb.isChecked() else 'level',
+                object_contrast=object_contrast_cb.isChecked(),
                 second_pass=second_pass_cb.isChecked(),
                 ring_rejection=ring_cb.isChecked(),
                 contrast_floor_on=floor_ctl.on(), contrast_floor=floor_ctl.floor(),
@@ -606,6 +618,7 @@ class _SegmentationWidgetsMixin:
                 'boundary_refit': boundary_refit_cb.isChecked(),
                 'refit_level': refit_level_spin.value(),
                 'boundary_mode': 'regional' if regional_cb.isChecked() else 'level',
+                'object_contrast': object_contrast_cb.isChecked(),
                 'second_pass': second_pass_cb.isChecked(),
                 'ring_rejection': ring_cb.isChecked(),
                 'contrast_floor_on': floor_ctl.on(), 'contrast_floor': floor_ctl.floor(),

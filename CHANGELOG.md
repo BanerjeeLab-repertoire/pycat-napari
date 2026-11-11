@@ -50,6 +50,18 @@ replays the recorded open step through batch and compares pixels, channel roles 
   frame by frame; large per-frame label stacks are kept on disk (`file_io/frame_store.py`). Batch outputs are
   unchanged (differential verification: `validation/refactor_verification_channel_naming.txt`).
 
+### Added
+- **Irregular condensates: `object_contrast`** (condensate segmentation; GUI "Contrast on the object itself
+  (irregular condensates)", off by default). The global contrast test measured the object grown by a fixed
+  margin, which adds background in proportion to perimeter / area, so it diluted a thin or lobed condensate's
+  contrast far more than a round one's and dropped real irregular condensates. On, the global test uses the
+  object's own mean (the local test is unchanged). For irregular condensates, turn it on and Regional boundaries
+  off. Against the 3-expert consensus on the 9 annotated irregular fields: F1 0.421 -> 0.471; synthetic
+  irregular set 0.325 -> 0.466 (Squassh 0.397). Small and large recorded configs do not set it and give
+  pixel-identical results. Automatic switching per object, per cell or per field was tried and rejected: no rule
+  held when the fields it was fitted on were held out. The two contrast tests moved to
+  `segmentation/refinement_contrast.py` (re-exported from `puncta_refinement`).
+
 ## [Unreleased — earlier]
 **OperationService adopted: one task, one place.** No numbers change: every batch golden master on the real-data
 corpus is unchanged, and the route-equivalence tests still pin each kernel to the direct call bit for bit.
