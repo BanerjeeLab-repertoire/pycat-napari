@@ -107,9 +107,24 @@ def replay_vpt_link_trajectories(state: dict, image_path: Path, params: dict, ou
         print(f"[PyCAT Batch]   VPT linking skipped for {image_path.name}: no bead detections.")
         return
     population = params.get('microrheology_population', 'singlet') if 'bead_class' in det.columns else 'singlet'
+    link_um = params.get('max_linking_distance_um', 1.0)
+    if params.get('link_distance_auto'):
+        # The panel's auto distance (it measures THIS movie's bead motion), re-derived for this file exactly as the
+        # panel derives it after detection -- not the recorded movie's number.
+        est = OperationService.produce('vpt.auto_link_distance', {
+            'bead_stack': _bead_stack(state, image_path), 'detections': det},
+            {'microns_per_pixel': _vpt_mpx(state), 'k': params.get('link_k', 2.5)})
+        if np.isfinite(est['linking_distance_um']):
+            link_um = est['linking_distance_um']
+            print(f"[PyCAT Batch]   VPT linking distance {link_um:.3f} um, auto for this movie (motion "
+                  f"{est['motion_sigma_um'] * 1000:.0f} nm/frame x k={params.get('link_k', 2.5)}; recorded "
+                  f"{params.get('max_linking_distance_um')} um on the recorded movie).")
+        else:
+            print(f"[PyCAT Batch]   VPT: the auto linking distance could not be measured on {image_path.name}; "
+                  f"using the recorded {link_um} um.")
     res = OperationService.produce('vpt.link_beads', {'detections': det}, {
         'linker': params.get('linker', 'trackmate'),
-        'max_linking_distance_um': params.get('max_linking_distance_um', 1.0),
+        'max_linking_distance_um': link_um,
         'max_frame_gap': params.get('max_frame_gap', 2), 'microns_per_pixel': _vpt_mpx(state),
         'population': population, 'promote_stable_to_singlet': params.get('promote_stable_to_singlet', True)})
     tracks = res['primary']
@@ -167,7 +182,9 @@ def replay_vpt_microrheology(state: dict, image_path: Path, params: dict, output
 
     bead_radius_um = float(params.get('bead_radius_um', 0.5))
     temperature_C = float(params.get('temperature_C', 24.0))
-    min_track_length = int(params.get('min_track_length', 10))
+    from pycat.toolbox.condensate_physics.msd import MIN_TRACK_LENGTH_FRAMES
+    # The panel always records its spin box; a recording without it gets the panel's default, not 10.
+    min_track_length = int(params.get('min_track_length', MIN_TRACK_LENGTH_FRAMES))
 
     linked = state.get('vpt_tracks')
     if linked is not None:

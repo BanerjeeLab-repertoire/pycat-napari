@@ -8,6 +8,11 @@ the same coordinates, area, and counts.
 The existing `test_vpt_gpu_equivalence` pins GPU/CPU-parallel against serial — but it SKIPS without a GPU,
 and the sandbox has none. This pins the SERIAL path directly, on a small seeded synthetic stack, so the
 decomposition is guarded on every machine. The reference values were recorded from the pre-split code.
+
+**Re-recorded 2026-11-10** for the radial-symmetry sub-pixel centre (``vpt/subpixel.py``), which replaced the
+pixel-locked intensity centroid: same 40 detections, same order, same areas; only the centres moved, and they
+moved TOWARD the truth -- frame-0 median error to the synthetic beads' true positions 0.050 -> 0.024 px
+(crowded beads 0.32 -> 0.13 px), checked against this generator's own rng before re-pinning.
 """
 import hashlib
 
@@ -47,8 +52,8 @@ def test_the_serial_detection_table_is_unchanged():
 
     assert len(df) == 40, "detection count changed — the split altered detection"
     assert df.groupby('frame').size().to_dict() == {0: 10, 1: 10, 2: 10, 3: 10}
-    assert float(df['y_um'].sum()) == pytest.approx(1770.156694, rel=1e-9)
-    assert float(df['x_um'].sum()) == pytest.approx(2230.702098, rel=1e-9)
+    assert float(df['y_um'].sum()) == pytest.approx(1770.596615, rel=1e-9)
+    assert float(df['x_um'].sum()) == pytest.approx(2231.183232, rel=1e-9)
     assert float(df['area_um2'].iloc[0]) == pytest.approx(100.530965, rel=1e-9)
 
 
@@ -58,15 +63,15 @@ def test_the_detection_ORDER_is_unchanged():
     df = _detect(_synth())
     blob = ",".join(f"{round(float(y), 4)}:{round(float(x), 4)}"
                     for y, x in zip(df['y_um'], df['x_um']))
-    assert hashlib.sha256(blob.encode()).hexdigest()[:16] == '23217a141e7b6f53'
+    assert hashlib.sha256(blob.encode()).hexdigest()[:16] == '3831fcdf36524f82'
 
 
 def test_frame0_coordinates_are_exact():
     df = _detect(_synth())
     got = [(round(float(r['y_um']), 6), round(float(r['x_um']), 6))
            for _, r in df[df['frame'] == 0].iterrows()]
-    expected = [(14.076442, 51.699213), (58.558559, 58.063585), (79.009673, 9.823759),
-                (74.237608, 47.761243), (71.049646, 72.051065), (47.920115, 82.826477),
-                (11.379627, 81.117765), (23.34449, 31.160658), (33.09833, 58.248961),
-                (30.442776, 64.919302)]
+    expected = [(14.096233, 51.669482), (58.384921, 58.162814), (78.963997, 9.79063),
+                (74.275478, 47.735103), (71.066883, 72.049744), (47.888666, 82.795915),
+                (11.411977, 81.151376), (23.40495, 31.185037), (33.262952, 58.139719),
+                (30.380166, 65.125284)]
     assert got == pytest.approx(expected, rel=1e-5)

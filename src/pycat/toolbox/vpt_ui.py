@@ -546,26 +546,18 @@ class VideoParticleTrackingUI(_VptPanelsMixin, _VptMsdMixin, _VptTableMixin,
             # default clipped the beads' own jitter and shattered stable beads
             # into short tracks that can't support the MSD measurement window.
             try:
-                from pycat.toolbox.vpt_tools import estimate_linking_distance_um
                 _bname = self._bead_dd.currentText()
                 _stack = self.viewer.layers[_bname].data if _bname in self.viewer.layers else None
-                # Sample coords from the first detected frame for the estimate.
-                _cbf = None
-                if _stack is not None and 'frame' in det_df:
-                    f0 = int(det_df['frame'].min())
-                    sub = det_df[det_df['frame'] == f0]
-                    _cbf = {f0: list(zip(sub['y_um'] / self._mpx(),
-                                         sub['x_um'] / self._mpx()))}
                 _kfac = (self._link_k.value()
                          if hasattr(self, '_link_k') else 2.5)
                 if _stack is not None:
-                    est = estimate_linking_distance_um(
-                        _stack, coords_by_frame=_cbf,
-                        microns_per_pixel=self._mpx(), k=_kfac)
+                    # The same helper the batch replay re-derives it with (recorded as link_distance_auto).
+                    est = OperationService.produce('vpt.auto_link_distance', {
+                        'bead_stack': _stack, 'detections': det_df}, {'microns_per_pixel': self._mpx(), 'k': _kfac})
                     d = est.get('linking_distance_um')
                     if d and np.isfinite(d) and d > 0:
                         self._max_link.blockSignals(True)
-                        self._max_link.setValue(round(float(d), 3))
+                        self._max_link.setValue(float(d))
                         self._max_link.blockSignals(False)
                         self._dr()['vpt_link_distance_estimate'] = est
                         _mo = est.get('motion_sigma_um', float('nan')) * 1000
@@ -687,6 +679,14 @@ class VideoParticleTrackingUI(_VptPanelsMixin, _VptMsdMixin, _VptTableMixin,
         self._bead_worker = w; w.start()
 
     # ── Step 4: trajectory linking ─────────────────────────────────────
+
+    def _link_distance_record(self):
+        """``link_distance_auto`` / ``link_k`` for the recorded link step. The panel's auto distance is a property
+        of THIS movie's bead motion: when the user kept it, batch re-derives it for each file
+        (``auto_linking_distance_um``) instead of replaying this movie's number onto every other movie."""
+        est = (self._dr().get('vpt_link_distance_estimate') or {}).get('linking_distance_um')
+        auto = bool(est is not None and np.isfinite(est) and abs(self._max_link.value() - est) < 5e-4)
+        return {'link_distance_auto': auto, 'link_k': (self._link_k.value() if hasattr(self, '_link_k') else 2.5)}
 
     def _linker_name(self):
         if self._rb_bayesian.isChecked(): return 'bayesian'
@@ -825,7 +825,7 @@ class VideoParticleTrackingUI(_VptPanelsMixin, _VptMsdMixin, _VptTableMixin,
 
             self._record('vpt_link_trajectories', {
                 'linker': self._linker_name(),
-                'max_linking_distance_um': self._max_link.value(),
+                'max_linking_distance_um': self._max_link.value(), **self._link_distance_record(),
                 'max_frame_gap': self._max_gap.value(),
                 'microrheology_population': pop_which,
                 'promote_stable_to_singlet': _promote,

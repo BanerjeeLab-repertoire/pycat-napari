@@ -163,6 +163,31 @@ def estimate_linking_distance_um(bead_stack, coords_by_frame=None,
         n_beads_used=len(motion_sigmas))
 
 
+def auto_linking_distance_um(bead_stack, detections, microns_per_pixel=1.0, k=2.5, window=8):
+    """The max linking distance the VPT panel pre-fills after detection (Step 3 -> Step 4), for THIS movie:
+    ``estimate_linking_distance_um`` on the first detected frame's beads. The panel and the batch replay both call
+    this, so a recording made with the auto value re-derives it per file instead of carrying one movie's distance
+    to every other movie (a 1.0 um distance replayed onto beads moving ~10 nm/frame linked neighbours together and
+    put the viscosity 5-300x low on the expert set, 2026-11-10).
+
+    Only frame 0 and the first ``window`` frames are read: the estimate uses nothing else. Returns the estimator's
+    dict, with ``linking_distance_um`` rounded to the panel's 3 decimals (NaN when nothing could be measured)."""
+    import numpy as np
+    if detections is None or len(detections) == 0 or 'frame' not in detections:
+        return dict(linking_distance_um=float('nan'), motion_sigma_um=float('nan'), psf_sigma_um=float('nan'),
+                    capped=False, n_beads_used=0)
+    f0 = int(detections['frame'].min())
+    sub = detections[detections['frame'] == f0]
+    coords = {f0: list(zip(sub['y_um'] / microns_per_pixel, sub['x_um'] / microns_per_pixel))}
+    n = int(bead_stack.shape[0]) if getattr(bead_stack, 'ndim', 2) == 3 else 1
+    head = bead_stack[:min(n, max(2, int(window)))] if n > 1 else bead_stack
+    est = estimate_linking_distance_um(head, coords_by_frame=coords, microns_per_pixel=microns_per_pixel, k=k,
+                                       window=window)
+    d = est.get('linking_distance_um')
+    est['linking_distance_um'] = round(float(d), 3) if d is not None and np.isfinite(d) and d > 0 else float('nan')
+    return est
+
+
 def assess_linking_conditions(detections, motion_sigma_um=None,
                               bead_stack=None, microns_per_pixel=1.0):
     """Assess whether frame-to-frame nearest-neighbour linking (greedy, Bayesian)
