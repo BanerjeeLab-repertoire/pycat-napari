@@ -112,11 +112,15 @@ class FDCurveUI:
 
     def _on_load(self):
         from qtpy.QtWidgets import QFileDialog
-        from pycat.file_io.frap_io import load_lumicks_fd     # pylake, or a plain h5py read of the same channels
         path, _ = QFileDialog.getOpenFileName(
             None, "Open Lumicks C-Trap .h5", "", "Lumicks HDF5 (*.h5)")
-        if not path:
-            return
+        if path:
+            self.load_path(path)
+
+    def load_path(self, path):
+        """Step 1 on a given file -- the button's dialog, or a C-Trap .h5 opened / dropped onto PyCAT
+        (``file_io.ctrap_h5``)."""
+        from pycat.file_io.frap_io import load_lumicks_fd     # pylake, or a plain h5py read of the same channels
         try:
             data = load_lumicks_fd(path)
         except Exception as e:

@@ -173,6 +173,19 @@ The module is **Qt/napari-free by contract**, enforced by
 ``sys.modules`` check is worthless once any other test has imported Qt). That test also reads a
 plane through the wrapper with no Qt in the process — the coverage this item existed to unblock.
 
+**HDF5 / C-Trap .h5 — future options** (2026-11-10). An opened or dropped ``.h5`` is inspected and routed
+(``file_io/ctrap_h5.py``): force + distance to the Force-Distance Curve panel, plain image datasets to layers,
+and everything else listed in the open report. Two of the streams a C-Trap file carries are listed but not yet
+used:
+
+- **Photon-count traces as plots.** ``Photon count/Red|Green|Blue`` (and the confocal shutter / trap-power
+  diagnostics) are high-frequency timelines on the same nanosecond clock as force; plotting them beside the force
+  trace would show fluorescence during a pull.
+- **Confocal scans and kymographs as images.** Bluelake stores them as photon-count streams plus scan metadata,
+  rebuilt into images by ``lumicks.pylake``. The route is written (``ctrap_h5._add_bluelake_images``) but pylake
+  is not a dependency; without it the scans are named and the install suggested. Options: make pylake an extra
+  (``pycat-napari[ctrap]``), or rebuild the images from the photon counts and the scan JSON without it.
+
 Outstanding & Noted (near-term, worth tackling)
 ------------------------------------------------
 

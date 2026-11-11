@@ -119,6 +119,12 @@ class _LoadingMixin:
         if ext == '.ims':
             self.open_stack(file_path=file_path, clear_first=clear_first)
             return
+        # HDF5 is a container (a C-Trap file holds force, distance, photon counts, scans ...), not an image
+        # format BioIO reads: look inside and send each kind of content where PyCAT uses it.
+        from pycat.file_io.ctrap_h5 import H5_EXTENSIONS, open_h5
+        if ext in H5_EXTENSIONS:
+            open_h5(self, file_path, clear_first=clear_first)
+            return
 
         n_t = n_z = n_c = n_p = 1
         parsed = False
