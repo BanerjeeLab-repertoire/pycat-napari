@@ -1,4 +1,56 @@
 ## [Unreleased]
+**Batch loads what the GUI loads.** `validation/load_parity.py` opens real files through the GUI loader,
+replays the recorded open step through batch and compares pixels, channel roles and pixel size.
+
+### Fixed
+- **RGB files crashed the 2-D open.** BioIO's `S` axis is RGB *samples*, not scenes (aicsimageio 3 used `S`
+  for scenes), so every PNG / RGB TIFF asked for scene 1 of a one-scene file. Samples now load as channels
+  (Red / Green / Blue), and batch's recorded channel k is sample k.
+- **Batch could not open `.ims` files** (BioIO has no Imaris reader). It now uses the GUI's reader.
+- **Multi-channel movies ran every batch step on channel 0.** `open_stack` records the layer each channel
+  became (`channel_names`); batch registers every channel under that name, and a FRAP / fusion step that
+  recorded channel 1 reads channel 1.
+- **A rejected pixel size came back.** The GUI's 2-D pixel-size recovery re-read the same corrupt tag the
+  plausibility check had just rejected (a 1240 um/px tag) and marked it "from metadata", so the pixel-size gate
+  never opened.
+- **VPT viscosities were low, measured against expert results** (5 condensate movies, 2026-11-10; Box
+  `vpt_frap_expert_validation_20261109`). Two causes:
+  - **Pixel-locked bead centres.** The 'fast' detection mode refined each centre with an intensity centroid
+    (background = the patch minimum), which the residual background pulls toward the integer pixel: 13-16 % of
+    centres fell in the tenth of a pixel at the grid point, 4 % at the half pixel, and a 2 px PSF's offset was
+    shrunk 12-24 %. Slow beads move ~0.1 px per frame, so the short-lag MSD flattened, the fit read alpha < 1 and
+    the viscosity came out up to 25 % low. Centres are now the radial-symmetry estimate (Parthasarathy 2012):
+    unbiased on the grid, no slower. **Changes VPT bead positions and every result built on them.**
+  - **Batch replayed one movie's linking distance onto every movie.** The panel sets the max linking distance
+    from the movie's own bead motion after detection; batch replayed the recorded number. A 1.0 um distance on
+    beads moving ~10 nm per frame linked neighbours together, and a handful of those jumps carried 21-93 % of the
+    MSD (viscosity 5-300x low). The panel now records when the distance is its auto value
+    (`link_distance_auto`), and batch re-derives it for each file with the same helper
+    (`vpt.linking.auto_linking_distance_um`, which also reads only the frames the estimate uses). A distance the
+    user typed is still replayed as recorded. A recording without `min_track_length` now gets the panel's
+    default (200 frames), not 10.
+
+- **A dropped or opened .h5 stopped at "bioio has no reader installed for .h5 files".** An HDF5 file is a
+  container, and a C-Trap (Bluelake) file holds force, distance, bead tracking, photon counts and sometimes
+  confocal scans / kymographs at once. PyCAT now looks inside (`file_io/ctrap_h5.py`) and sends each kind of
+  content where it is used: force + distance to the Force-Distance Curve panel with the file loaded (its Step 1,
+  now callable as `FDCurveUI.load_path`); scans and kymographs to image layers through lumicks.pylake (without
+  it, they are listed and the install named); plain >= 2-D image datasets of any HDF5 to image layers (read
+  lazily when large). It always reports what the file contained and what was opened.
+
+### Changed
+- **Batch pixel size.** The file's own scale is used only when it is clearly correct (a real tag, physically
+  plausible, not a script's unitless 1/1). Otherwise the user's: the scale set in the GUI (now recorded as a
+  `set_pixel_size` step), else the last one the user entered (user settings), else none (lengths NaN).
+  Batch used to take any number the file carried. **Golden masters re-pinned** for `condensate` and
+  `invitro_fluor`: their corpus copies state 2480 / 1240 um/px (px-per-micron written under an INCH unit), so
+  the pinned tables carried areas of ~10^8 um^2; the cases now set the true scale as a user would, and only the
+  area columns changed (by exactly 25400^2).
+- **Batch reads movies lazily** (`file_io/movie_source.py`), through the same per-format readers as the viewer,
+  frame by frame; large per-frame label stacks are kept on disk (`file_io/frame_store.py`). Batch outputs are
+  unchanged (differential verification: `validation/refactor_verification_channel_naming.txt`).
+
+## [Unreleased — earlier]
 **OperationService adopted: one task, one place.** No numbers change: every batch golden master on the real-data
 corpus is unchanged, and the route-equivalence tests still pin each kernel to the direct call bit for bit.
 

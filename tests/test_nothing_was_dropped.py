@@ -64,6 +64,9 @@ _SHRINK_THRESHOLD = 0.70
 # This list is not an escape hatch — it is **the record of what was removed and why.** A future
 # reader should be able to check every entry.
 _DELIBERATE = {
+    # 2026-11-10 — the force-distance panel's Step 1 moved whole into FDCurveUI.load_path, so a C-Trap .h5 opened
+    # or dropped onto PyCAT (file_io/ctrap_h5.py) loads the panel without the dialog; `_on_load` is now the dialog.
+    'fd_curve_ui.py::_on_load',
     # 1.7.006 — the VPT panel's linking job (linker choice, population split, singlet promotion) moved whole into
     # toolbox/vpt/link_step.py::link_bead_populations so the batch replay runs the same code; `_job` now calls the
     # `vpt.link_beads` operation. Proven panel == batch identical on the corpus bead movie.
