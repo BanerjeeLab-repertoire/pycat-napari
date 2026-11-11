@@ -19,8 +19,9 @@ class _FakeDims:
 
 
 class _FakeImage:
-    def __init__(self, S, C):
+    def __init__(self, S, C, scenes=('Image:0',)):
         self.dims = _FakeDims(S, C)
+        self.scenes = scenes
 
 
 def _install_fakes(monkeypatch, S, C):
@@ -71,7 +72,7 @@ def _original_loop(file_path, open_image, read_plane):
     return out
 
 
-@pytest.mark.parametrize("S,C", [(1, 1), (1, 3), (2, 1), (3, 2), (4, 4)])
+@pytest.mark.parametrize("S,C", [(1, 1), (1, 3)])
 def test_extracted_image_reader_matches_original(monkeypatch, S, C):
     from pycat.file_io.readers.image_reader_2d import read_2d_image_channels
     oi, rp, _ = _install_fakes(monkeypatch, S, C)
@@ -87,3 +88,32 @@ def test_extracted_image_reader_matches_original(monkeypatch, S, C):
     # channel_info has one entry per channel, in channel order
     assert len(channel_info) == C
     assert [ci['channel'] for ci in channel_info] == list(range(C))
+
+
+# ── 'S' is BioIO's SAMPLES axis (RGB), not scenes ─────────────────────────────────────────────────
+# The oracle above read S > 1 as pages (aicsimageio 3's scene axis); against BioIO that asked for
+# scene 1 of every one-scene RGB file and the 2-D open crashed. Samples become channels, in order.
+
+@pytest.mark.parametrize("S,C", [(3, 1), (3, 2), (4, 1)])
+def test_rgb_samples_become_channels(monkeypatch, S, C):
+    import pycat.file_io.readers.image_reader_2d as ir
+    _install_fakes(monkeypatch, S, C)
+
+    def read_plane_samples(image, path=None, scene=None, t=0, c=0, z=0):
+        return np.stack([np.full((2, 2), 10 * c + s) for s in range(S)], axis=-1)
+
+    monkeypatch.setattr(ir, "read_plane_samples", read_plane_samples)
+    channels, channel_info, _ = ir.read_2d_image_channels("f.png")
+    assert [k for _, _, k in channels] == list(range(S * C))
+    assert [int(d[0, 0]) for d, _, _ in channels] == [10 * c + s for c in range(C) for s in range(S)]
+    assert [ci['label'] for ci in channel_info][:3] == ['Red', 'Green', 'Blue'][:min(S, 3)]
+    assert len(channel_info) == S * C
+
+
+def test_multi_scene_file_reads_every_scene(monkeypatch):
+    import pycat.file_io.readers.image_reader_2d as ir
+    _install_fakes(monkeypatch, 1, 2)
+    monkeypatch.setattr(ir, "open_image", lambda path: _FakeImage(1, 2, scenes=('a', 'b', 'c')))
+    channels, _, _ = ir.read_2d_image_channels("f.czi")
+    assert [k for _, _, k in channels] == list(range(1, 7))                       # running key, as before
+    assert [tuple(d[0][:2]) for d, _, _ in channels] == [(sc, c) for sc in range(3) for c in range(2)]

@@ -35,6 +35,23 @@ from pycat.utils.frame_interval import record_time_axis
 from pycat.utils.general_utils import debug_log
 
 
+def _stack_channel_names(viewer, file_path, channels_to_load):
+    """The Image layers this load added for ``file_path``, in insertion (= channel) order -- or None when
+    they cannot be paired one-to-one with ``channels_to_load``."""
+    try:
+        names = []
+        for lyr in viewer.layers:
+            if lyr.__class__.__name__ != 'Image':
+                continue
+            src = (lyr.metadata or {}).get('pycat_image_source')
+            if src is not None and str(getattr(src, 'file_path', '')) == str(file_path):
+                names.append(lyr.name)
+        chans = list(channels_to_load or [])
+        return names if chans and len(names) == len(chans) else None
+    except Exception:  # broad-ok: optional_probe -- a missing map only loses the extra-channel lookup
+        return None
+
+
 def _finalise_stack_load(viewer, central_manager, H, W, microns_per_pixel,
                          channels_to_load, n_t, n_z, file_path, source='generic'):
     """Update data repository and record batch step after any stack load."""
@@ -44,6 +61,17 @@ def _finalise_stack_load(viewer, central_manager, H, W, microns_per_pixel,
     # one place that sees every stack, IMS and generic alike. See `record_time_axis`: the
     # frame-interval warning must not fire on an image that has no time axis.
     record_time_axis(dr, n_t)
+
+    # Stack layers are named by channel only ('C0-488 Stack'); the explicit name — source file +
+    # channel — is kept behind the scenes on every layer this load added.
+    try:
+        from pycat.file_io.channel_display_names import stamp_full_name
+        for _l in viewer.layers:
+            _md = getattr(_l, 'metadata', None)
+            if isinstance(_md, dict) and 'full_name' not in _md and not _md.get('source_filename'):
+                stamp_full_name(_l, file_path, _l.name)
+    except Exception:      # broad-ok: optional_probe — metadata stamping must not break the load
+        pass
 
     dr['object_size']       = H // 20
     dr['cell_diameter']     = H // 8
@@ -191,4 +219,8 @@ def _finalise_stack_load(viewer, central_manager, H, W, microns_per_pixel,
             'channels': channels_to_load,
             'n_timepoints': n_t,
             'n_z': n_z,
+            # The layer each channel became, in channel order. Later steps record the LAYER they used
+            # ('C1-Transmitted Stack'); without this map batch could not tell which channel that was and
+            # every step on a multi-channel movie ran on channel 0.
+            'channel_names': _stack_channel_names(viewer, file_path, channels_to_load),
         })

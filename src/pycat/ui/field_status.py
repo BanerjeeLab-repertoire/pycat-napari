@@ -346,6 +346,19 @@ def add_step1_file_io(viewer, layout, registry=None, on_change=None,
     return grp
 
 
+def _keep_user_pixel_size(central_manager, um_per_px):
+    """The user set a scale: remember it (user settings) and record it as a batch step, so batch uses the
+    SAME scale for files that carry none (``replay_set_pixel_size``; ``utils.pixel_size``)."""
+    from pycat.utils.pixel_size import remember_user_pixel_size
+    remember_user_pixel_size(um_per_px)
+    bp = getattr(central_manager, '_pycat_batch_processor', None) if central_manager is not None else None
+    if bp is not None:
+        try:
+            bp.record('set_pixel_size', {'um_per_px': float(um_per_px)})
+        except Exception:      # broad-ok: ui_cleanup -- recording must never block setting the scale
+            pass
+
+
 def prompt_pixel_size_on_load(get_dr, parent=None, central_manager=None):
     """Show a modal pixel-size dialog after a file load when the image has no
     valid physical scale (pixel size fell back to 1.0 and did not come from
@@ -425,6 +438,7 @@ def prompt_pixel_size_on_load(get_dr, parent=None, central_manager=None):
                 # gate treats this as a real, trusted scale (not "missing").
                 d['pixel_size_confirmed'] = True
                 result['set'] = True
+                _keep_user_pixel_size(central_manager, val)
             dlg.accept()
             # ── Apply the new scale to the actual napari layers ──────────────
             #
@@ -548,6 +562,7 @@ def add_pixel_size_gate(layout, get_dr, on_set=None, central_manager=None):
             # a genuine 1.0 um/px the user typed, instead of re-prompting forever
             # because the value equals the old sentinel. (#9)
             dr['pixel_size_confirmed'] = True
+            _keep_user_pixel_size(central_manager, v)
             # Push the scale onto the napari image layer so the µm cursor readout
             # and scale bar appear (writing the repo value alone leaves layer.scale
             # at 1.0 — see prompt_pixel_size_on_load for the same fix).

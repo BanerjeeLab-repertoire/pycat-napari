@@ -111,6 +111,34 @@ def is_physically_plausible(pixel_size_um_value):
     return _PLAUSIBLE_MIN_UM_PER_PX <= value <= _PLAUSIBLE_MAX_UM_PER_PX
 
 
+def is_unitless_tiff_placeholder(image, x_resolution, y_resolution) -> bool:
+    """**True when a reader's 1.0 µm/px is really "no pixel size".**
+
+    A TIFF saved by a script without a pixel size (``tifffile.imwrite`` with no resolution) still
+    carries a resolution tag: ``XResolution = YResolution = 1/1`` with ``ResolutionUnit = NONE``.
+    bioio reads that as **1.0 µm/px**, which is physically plausible, so the loader marked the file
+    calibrated and **the pixel-size gate never opened** -- every length and area was then in pixels
+    under a µm header. Found on the 2024 synthetic in-cellulo images (written by tifffile).
+
+    Only that exact signature counts: a resolution of exactly 1 in BOTH axes AND a TIFF whose unit
+    tag says NONE. A file that states a real unit (inch / centimetre) keeps its value, whatever it is.
+    Never raises; anything it cannot read means "not a placeholder"."""
+    try:
+        if float(x_resolution) != 1.0 or float(y_resolution) != 1.0:
+            return False
+        path = str(getattr(getattr(image, 'reader', None), '_path', '') or '')
+        if not path.lower().endswith(('.tif', '.tiff')):
+            return False
+        import tifffile
+        with tifffile.TiffFile(path) as tif:
+            tags = tif.pages[0].tags
+            unit = tags.get('ResolutionUnit')
+            ij_unit = (tif.imagej_metadata or {}).get('unit')
+            return unit is not None and int(unit.value) == 1 and not ij_unit
+    except Exception:      # broad-ok: optional_probe — an unreadable check must not change the load
+        return False
+
+
 def implausible_reason(pixel_size_um_value):
     """**Why** it is implausible — in the terms a microscopist thinks in. ``None`` if it is fine."""
     if is_physically_plausible(pixel_size_um_value):
@@ -409,3 +437,47 @@ def z_step_um_or_default(data_repository, default=1.0, context=''):
         f"~0.1 µm lateral pixel with a ~0.3 µm Z step. Do not report these volumes or surface "
         f"areas as physical values.")
     return float(default)
+
+
+# ── The user's own pixel size, for batch (2026-11-09) ─────────────────────────────────────────────
+#
+# Batch has no gate to ask at. So a file's scale is used only when it is CLEARLY correct (a real tag,
+# physically plausible, not a script's unitless 1/1 placeholder); otherwise the scale the USER gave
+# decides: the value recorded in the config when they set it in the GUI, else the last value they
+# entered (kept in the user settings), else none -- unscaled, lengths NaN -- never a silent guess.
+
+USER_PIXEL_SIZE_KEY = 'acquisition.pixel_size_um'
+
+
+def file_pixel_size_if_clear(um_per_px, image=None):
+    """``um_per_px`` when a file's scale is clearly correct, else ``None``."""
+    if um_per_px is None:
+        return None
+    try:
+        value = float(um_per_px)
+    except (TypeError, ValueError):
+        return None
+    if image is not None and is_unitless_tiff_placeholder(image, value, value):
+        return None
+    return value if is_physically_plausible(value) else None
+
+
+def remember_user_pixel_size(um_per_px):
+    """Keep the pixel size the user just entered, so batch can use it for files that carry none."""
+    try:
+        value = float(um_per_px)
+        if value > 0 and is_physically_plausible(value):
+            from pycat.utils.user_settings import settings
+            settings().set(USER_PIXEL_SIZE_KEY, value)
+    except Exception:      # broad-ok: optional_probe -- a settings write must never break setting the scale
+        pass
+
+
+def remembered_user_pixel_size():
+    """The last pixel size the user entered (µm/px), or ``None``."""
+    try:
+        from pycat.utils.user_settings import settings
+        value = settings().get_float(USER_PIXEL_SIZE_KEY, 0.0)
+        return value if value > 0 and is_physically_plausible(value) else None
+    except Exception:      # broad-ok: optional_probe -- no settings store means no remembered value
+        return None

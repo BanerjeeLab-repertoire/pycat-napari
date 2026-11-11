@@ -188,6 +188,8 @@ def _add_data_qc(ui_instance, layout=None, separate_widget=False):
         name = image_dd.currentText()
         if name not in [l.name for l in ui_instance.viewer.layers]:
             napari_show_warning("Select an image layer first."); return
+        from pycat.file_io.channel_display_names import output_stem
+        _state['out_stem'] = output_stem(ui_instance.viewer.layers[name])
         # ── np.asarray() on a lazy stack returns FRAME 0 ONLY ───────────────────
         #
         # This is the 1.5.273 bug, still live in the QC UI. A lazy `_TiffPageStack` implements
@@ -309,7 +311,7 @@ def _add_data_qc(ui_instance, layout=None, separate_widget=False):
         import pandas as pd
         path, _ = QFileDialog.getSaveFileName(
             None, "Save QC report (base name)",
-            f"qc_report_{_state.get('name') or 'image'}.png",
+            f"qc_report_{_state.get('out_stem') or _state.get('name') or 'image'}.png",
             "PNG (*.png)")
         if not path:
             return

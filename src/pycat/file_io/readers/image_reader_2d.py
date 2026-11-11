@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 
-from pycat.file_io.image_reader import open_image, read_plane
+from pycat.file_io.image_reader import open_image, read_plane, read_plane_samples
 
 
 def read_2d_image_channels(file_path):
@@ -34,30 +34,53 @@ def read_2d_image_channels(file_path):
 
     image = open_image(file_path)
 
-    num_pages = getattr(image.dims, 'S', 1)
-    num_channels = getattr(image.dims, 'C', 1)
     if not hasattr(image.dims, 'S') and not hasattr(image.dims, 'C'):
         raise ValueError("Image does not have any channels or pages. Check file format.")
+    num_channels = int(getattr(image.dims, 'C', 1) or 1)
+    # ── 'S' is the SAMPLES axis (RGB), not scenes ────────────────────────────────────────────
+    #
+    # aicsimageio 3 used 'S' for scenes; BioIO uses it for the samples of an RGB(A) pixel. Read as
+    # scenes, every RGB file -- a PNG, an RGB TIFF -- asked for scene 1 of a one-scene file and the
+    # 2-D open crashed (IndexError). Scenes are `image.scenes`; samples become channels.
+    num_scenes = len(getattr(image, 'scenes', None) or ()) or 1
+    num_samples = int(getattr(image.dims, 'S', 1) or 1)
+
+    def _planes(scene):
+        """Every channel of one scene as 2-D planes: an RGB channel is split into its samples."""
+        out = []
+        for channel_num in range(num_channels):
+            if num_samples > 1:
+                plane = read_plane_samples(image, path=file_path, scene=scene, c=channel_num, t=0)
+                out += [plane[..., s] for s in range(plane.shape[-1])]
+            else:
+                out.append(read_plane(image, path=file_path, scene=scene, c=channel_num, t=0))
+        return out
 
     channels = []
-    if num_pages > 1:
+    if num_scenes > 1:
         k = 0
-        for page_num in range(num_pages):
-            for channel_num in range(num_channels):
+        for scene_num in range(num_scenes):
+            for channel_data in _planes(scene_num):
                 k += 1
-                channel_data = read_plane(image, path=file_path, scene=page_num,
-                                          c=channel_num, t=0)
                 channels.append((channel_data, file_path, k))
     else:
-        for channel_num in range(num_channels):
-            channel_data = read_plane(image, path=file_path, c=channel_num, t=0)
-            channels.append((channel_data, file_path, channel_num))
+        for i, channel_data in enumerate(_planes(None)):
+            channels.append((channel_data, file_path, i))
 
     channel_info = []
-    single_page = (num_pages <= 1)
+    single_page = (num_scenes <= 1)
     # The file stem is often the ONLY channel identity a plain 2D TIFF carries ('Image1-GFP.tif'):
     # pass it so naming prefers the user's own label over a generic pixel/position guess.
     _stem = os.path.splitext(os.path.basename(file_path))[0] if file_path else None
+    if single_page and len(channels) == num_channels * num_samples and num_samples > 1:
+        # RGB samples: name each by its colour (no metadata names samples)
+        colours = (('Red', 'red'), ('Green', 'green'), ('Blue', 'blue'), ('Alpha', 'unknown'))
+        for i in range(len(channels)):
+            s = i % num_samples
+            label, bucket = colours[s] if s < len(colours) else (f'S{s}', 'unknown')
+            channel_info.append({'label': label, 'source': 'name', 'bucket': bucket,
+                                 'layer_name': f'C{i}-{label}', 'raw_name': label, 'fluorophore_hint': None})
+        return channels, channel_info, image
     for ch_num in range(num_channels):
         try:
             # Give the identifier this channel's pixels so, when metadata is

@@ -107,7 +107,7 @@ def resolve_channel_identity_on_load(file_path, channel_info):
     return apply_recalled_identities(enrich_with_sidecar(channel_info, sidecar))
 
 
-def remember_user_channel_names(channel_info, assigned_names):
+def remember_user_channel_names(channel_info, assigned_names, defaults=None):
     """Persist a real, user-typed name for any channel that had NO recoverable identity (it fell to the position
     guess) — keyed to the acquisition layout so a future same-layout file recalls it. A blank name, or one left
     at the auto-derived default, is not stored (a human answer only fills a genuinely-empty identity). Returns
@@ -128,9 +128,11 @@ def remember_user_channel_names(channel_info, assigned_names):
             name = (name or "").strip()
             if not name:
                 continue
-            default = str(info.get("layer_name") or info.get("label") or "").strip()
-            if name == default:
-                continue                                   # user left the prefilled default → not an answer
+            prefilled = {str(info.get("layer_name") or "").strip(), str(info.get("label") or "").strip()}
+            if defaults and i < len(defaults):
+                prefilled.add(str(defaults[i] or "").strip())
+            if name in prefilled or name == f"Ch{i + 1}":
+                continue                                   # user left a prefilled suggestion → not an answer
             if remember_channel_identity(channel_info, i, name):
                 remembered.append(i)
     except Exception:      # broad-ok: write — persistence is best-effort; a failure must not break the load

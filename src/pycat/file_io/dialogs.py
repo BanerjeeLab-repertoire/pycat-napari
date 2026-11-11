@@ -530,67 +530,63 @@ class ChannelAssignmentDialog(QDialog):
         self.initUI()
 
     def initUI(self):
-        # `derive_layer_name` stays in file_io.py (two tests AST-parse it there); lazy import avoids a cycle.
-        from pycat.file_io.file_io import derive_layer_name
         """
-        Sets up the layout and UI elements of the dialog, including labels indicating the channel
-        number and file name, and text input fields pre-populated with default names that the user
-        can customize. An OK button is provided for confirming the naming.
+        Sets up the dialog: a "Suggested names" chooser that fills every channel's name at once
+        (metadata labels, the words the file names differ by, typical reporters by spectral band,
+        Ch1/Ch2/..., the legacy workflow-role names), an editable name per channel, and — for images —
+        which channel outlines the cells/nuclei and which carries the condensates. The names are what
+        the layer list and dropdowns show; the source file name is kept with each layer and roots the
+        saved outputs, so it is deliberately NOT repeated in them.
         """
+        from pycat.file_io.channel_display_names import evidence_label, suggested_name_sets
         layout = QVBoxLayout()
         self.channel_name_inputs = [] # Create a list to store the textbox name inputs
 
-        # Are these entries separate FILES (a multi-select) or channels of one
-        # multichannel image? Distinct file paths mean the user opened several
-        # files at once — each should be named from its own filename, NOT from
-        # the positional "Segmentation Image"/"Fluorescence Image" convention
-        # (which belongs to the single-file two-channel cell-analysis workflow).
-        _distinct_files = len({fp for (_d, fp, _k) in self.channels}) > 1
+        paths = [fp for (_d, fp, _k) in self.channels]
+        self.name_sets = suggested_name_sets(self.channel_info, paths, is_mask=self.is_mask)
+        self.suggested_names = list(self.name_sets[0][1])
 
-        # Add labels and input fields for each channel
-        for channel_num, (channel_data, file_path, _) in enumerate(self.channels):
-            label = QLabel(f"Channel {channel_num + 1} ({os.path.basename(file_path)}):")
-            input_field = QLineEdit()
+        layout.addWidget(QLabel("Layer names (shown in the layer list and dropdowns; the file name is kept\n"
+                                "with each layer and used for saved outputs):"))
+        self._name_set_dd = QComboBox()
+        for title, names in self.name_sets:
+            self._name_set_dd.addItem(f"{title}:  " + " / ".join(names), names)
+        layout.addWidget(self._name_set_dd)
 
+        for channel_num, (_channel_data, file_path, _) in enumerate(self.channels):
             info = self.channel_info[channel_num] if channel_num < len(self.channel_info) else None
-            if self.is_mask and _distinct_files:
-                default_name = derive_layer_name(
-                    os.path.splitext(os.path.basename(file_path))[0], file_path,
-                    [info] if info else None, is_mask=True)
-            elif _distinct_files:
-                # Separate files → filename-derived name (e.g. '..._DAPI.tif' →
-                # 'cells_DAPI'), so two DAPI/GFP files are distinguishable and
-                # neither is mislabelled "Segmentation Image".
-                default_name = derive_layer_name(
-                    os.path.splitext(os.path.basename(file_path))[0], file_path,
-                    [info] if info else None)
-            elif not self.is_mask:
-                # Channels of ONE multichannel image: keep the positional
-                # convention (the two-channel cell workflow relies on it), but
-                # enrich with metadata identity when the file provides it.
-                if info is not None and info.get('source') != 'position':
-                    if channel_num == 0:
-                        default_name = f"Segmentation Image ({info['label']})"
-                    elif channel_num == 1:
-                        default_name = f"Fluorescence Image ({info['label']})"
-                    else:
-                        default_name = f"{info['layer_name']} {os.path.basename(file_path)}"
-                elif channel_num == 0:
-                    default_name = "Segmentation Image"
-                elif channel_num == 1:
-                    default_name = "Fluorescence Image"
-                else:
-                    default_name = f"{os.path.basename(file_path)} Ch {channel_num+1}"
-            else:
-                default_name = f"{os.path.basename(file_path)} Ch {channel_num+1} Mask"
-
-            # Set the default name in the input field
-            input_field.setText(default_name)
+            known = evidence_label(info)
+            detected = f" — detected: {known}" if known else ""
+            layout.addWidget(QLabel(f"Channel {channel_num + 1} ({os.path.basename(file_path)}){detected}:"))
+            input_field = QLineEdit()
+            input_field.setText(self.suggested_names[channel_num])
             self.channel_name_inputs.append(input_field)
-
-            # Add the label and input field to the layout
-            layout.addWidget(label)
             layout.addWidget(input_field)
+
+        def _apply_set(_ix):
+            names = self._name_set_dd.currentData() or []
+            for field, nm in zip(self.channel_name_inputs, names, strict=False):
+                field.setText(nm)
+        self._name_set_dd.currentIndexChanged.connect(_apply_set)
+
+        # Which channel outlines the cells/nuclei? Recorded as an explicit ROLE so batch replay never has to
+        # read it out of a layer name (the names are now the user's own, e.g. DAPI / GFP).
+        self._segmentation_dd = None
+        if not self.is_mask and len(self.channels) > 1:
+            layout.addWidget(QLabel("Which channel outlines the cells / nuclei (segmentation)?"))
+            self._segmentation_dd = QComboBox()
+            for cn in range(len(self.channels)):
+                self._segmentation_dd.addItem(f"Channel {cn + 1}", cn)
+            from pycat.file_io.channel_display_names import default_roles
+            self._segmentation_dd.setCurrentIndex(default_roles(self.suggested_names, len(self.channels))[0])
+            layout.addWidget(self._segmentation_dd)
+
+            def _refresh_seg_labels(*_):
+                for cn, field in enumerate(self.channel_name_inputs):
+                    self._segmentation_dd.setItemText(cn, f"Channel {cn + 1} — {field.text()}")
+            for field in self.channel_name_inputs:
+                field.textChanged.connect(_refresh_seg_labels)
+            _refresh_seg_labels()
 
         # ── Opt-in: which channel contains the condensates? ────────────────────────
         # Metadata can't recover this per-experiment fact, and when two fluorescence channels
@@ -600,19 +596,18 @@ class ChannelAssignmentDialog(QDialog):
         # it undecided (the honest default — we never guess).
         self.condensate_choice = None
         if not self.is_mask and len(self.channels) > 1:
-            from qtpy.QtWidgets import QComboBox
             layout.addWidget(QLabel("Which channel contains the condensates? "
                                     "(optional — remembered for files acquired this way)"))
             self._condensate_dd = QComboBox()
             self._condensate_dd.addItem("Don't set (I'll choose per run)", -1)
-            for cn, (_, fp, _) in enumerate(self.channels):
-                info = self.channel_info[cn] if cn < len(self.channel_info) else None
-                lbl = (info or {}).get('label')
-                bucket = (info or {}).get('bucket')
-                desc = f"Channel {cn + 1}"
-                if lbl:
-                    desc += f" — {lbl}" + (f" ({bucket})" if bucket else "")
-                self._condensate_dd.addItem(desc, cn)
+            for cn in range(len(self.channels)):
+                self._condensate_dd.addItem(f"Channel {cn + 1} — {self.channel_name_inputs[cn].text()}", cn)
+
+            def _refresh_condensate_labels(*_):
+                for cn, field in enumerate(self.channel_name_inputs):
+                    self._condensate_dd.setItemText(cn + 1, f"Channel {cn + 1} — {field.text()}")
+            for field in self.channel_name_inputs:
+                field.textChanged.connect(_refresh_condensate_labels)
             # Pre-select a remembered designation for this layout, if any.
             try:
                 from pycat.utils.channel_designations import recall_designation
@@ -660,6 +655,40 @@ class _DialogsMixin:
         except Exception:
             return False
 
+    def _ask_channel_names(self, all_channels, is_mask, channel_info):
+        """Show the naming dialog. Returns (names, chosen segmentation channel or None, designated
+        condensate channel or None), or None if the user cancelled. Remembers what the user decided for
+        this acquisition layout: a name typed for a channel with no recoverable identity, and the opt-in
+        condensate designation."""
+        dialog = ChannelAssignmentDialog(all_channels, is_mask=is_mask, channel_info=channel_info)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        names = [input_field.text().strip() for input_field in dialog.channel_name_inputs]
+        seg_dd = getattr(dialog, '_segmentation_dd', None)
+        chosen_seg = seg_dd.currentData() if seg_dd is not None else None
+        # Remember a real name the user typed for a channel that had NO recoverable identity, keyed to
+        # this acquisition layout, so a future same-layout file is named automatically (never re-asked).
+        if not is_mask:
+            try:
+                from pycat.file_io.load_channel_identity import remember_user_channel_names
+                remember_user_channel_names(channel_info, names, defaults=dialog.suggested_names)
+            except Exception:      # broad-ok: write — remembering an identity is best-effort; a failure must not break the load
+                pass
+        # Read the opt-in condensate-channel designation (if the dialog offered it) and
+        # PERSIST it for this acquisition layout, so future same-layout files recall it.
+        designated = None
+        try:
+            dd = getattr(dialog, '_condensate_dd', None)
+            if dd is not None:
+                chosen = dd.currentData()
+                if isinstance(chosen, int) and chosen >= 0:
+                    designated = chosen
+                    from pycat.utils.channel_designations import remember_designation
+                    remember_designation(channel_info, chosen)
+        except Exception:
+            pass
+        return names, chosen_seg, designated
+
     def assign_channels_in_dialog(self, all_channels, is_mask=False, channel_info=None):
         """
         Assign names to each channel of an opened image or mask.
@@ -680,52 +709,24 @@ class _DialogsMixin:
         channel_info : list, optional
             Per-channel identity dicts from identify_channel (carries 'source').
         """
-        from pycat.file_io.file_io import derive_layer_name  # stays in file_io (tests AST-parse it there); lazy avoids a cycle
-        # Confidence gate: skip the dialog when nothing is ambiguous (images only;
-        # masks keep the dialog since they have no measurable modality identity).
-        _auto = (not is_mask) and self._channels_all_confident(channel_info)
+        from pycat.file_io.channel_display_names import default_roles, stamp_full_name, suggested_name_sets
+        paths = [fp for (_d, fp, _k) in all_channels]
+        name_sets = suggested_name_sets(channel_info, paths, is_mask=is_mask)
+        suggested = list(name_sets[0][1])
+        # Confidence gate: skip the dialog when nothing is ambiguous (images only; masks keep the dialog).
+        # Ambiguous = some channel has only a positional guess, unless separate files name their own
+        # channels ('..-DAPI.tif' + '..-GFP.tif'), which the first suggestion then carries.
+        _named_by_files = (len(set(paths)) > 1 and name_sets[0][0] == "From the file names")
+        _auto = (not is_mask) and (self._channels_all_confident(channel_info) or _named_by_files)
+        _chosen_seg = None
 
         if _auto:
-            # Derive each channel's name from its confident identity — no dialog.
-            channel_names = []
-            for i, (channel_data, file_path, channel_num) in enumerate(all_channels):
-                info = channel_info[channel_num] if channel_info and channel_num < len(channel_info) else None
-                channel_names.append(
-                    derive_layer_name(
-                        getattr(self, 'base_file_name', None), file_path,
-                        channel_infos=[info] if info else None, is_mask=is_mask))
-            _designated_condensate = None
+            channel_names, _designated_condensate = suggested, None
         else:
-            dialog = ChannelAssignmentDialog(all_channels, is_mask=is_mask, channel_info=channel_info)
-            result = dialog.exec()
-
-            if result == QDialog.Accepted:
-                # Get the names assigned by the user
-                channel_names = [input_field.text() for input_field in dialog.channel_name_inputs]
-                # Remember a real name the user typed for a channel that had NO recoverable identity, keyed to
-                # this acquisition layout, so a future same-layout file is named automatically (never re-asked).
-                if not is_mask:
-                    try:
-                        from pycat.file_io.load_channel_identity import remember_user_channel_names
-                        remember_user_channel_names(channel_info, channel_names)
-                    except Exception:      # broad-ok: write — remembering an identity is best-effort; a failure must not break the load
-                        pass
-            elif result == QDialog.Rejected:
+            asked = self._ask_channel_names(all_channels, is_mask, channel_info)
+            if asked is None:
                 return # If the user cancels the dialog do nothing
-
-            # Read the opt-in condensate-channel designation (if the dialog offered it) and
-            # PERSIST it for this acquisition layout, so future same-layout files recall it.
-            _designated_condensate = None
-            try:
-                dd = getattr(dialog, '_condensate_dd', None)
-                if dd is not None:
-                    chosen = dd.currentData()
-                    if isinstance(chosen, int) and chosen >= 0:
-                        _designated_condensate = chosen
-                        from pycat.utils.channel_designations import remember_designation
-                        remember_designation(channel_info, chosen)
-            except Exception:
-                pass
+            channel_names, _chosen_seg, _designated_condensate = asked
 
         # Record the final channel_num -> layer_name assignment so batch
         # replay can recreate the exact same image-type-to-channel mapping.
@@ -744,24 +745,27 @@ class _DialogsMixin:
         if _designated_condensate is not None:
             _condensate_idx = _designated_condensate
 
+        # An emptied field falls back to the suggestion it started from.
+        channel_names = [nm or suggested[i] for i, nm in enumerate(channel_names)]
+        # The workflow ROLES, recorded explicitly so batch replay never reads them out of a name.
+        n_ch = len(all_channels)
+        _seg, _fluor = default_roles(channel_names, n_ch, _condensate_idx)
+        if isinstance(_chosen_seg, int) and 0 <= _chosen_seg < n_ch:
+            _seg = _chosen_seg
+            if _fluor == _seg and n_ch > 1:
+                _fluor = next(j for j in range(n_ch) if j != _seg)
+
         for i, (channel_data, file_path, channel_num) in enumerate(all_channels):
             name = channel_names[i]
-            if not name:  # Use default naming if input is empty
-                if not is_mask:
-                    if channel_num == 0:
-                        name = "Fluorescence Image"
-                    elif channel_num == 1:
-                        name = "Segmentation Image"
-                    else:
-                        name = f"{os.path.basename(file_path)}_ch_{channel_num}"
-                else:
-                    name = f"Mask Layer {channel_num}"
 
-            # Capture detected identity (if any) alongside the final name
-            info = channel_info[channel_num] if channel_info and channel_num < len(channel_info) else None
+            # Capture detected identity (if any) alongside the final name. Index by POSITION in the
+            # load (i): channel_info is built in the same order, and channel_num restarts at 0 per file.
+            info = channel_info[i] if channel_info and i < len(channel_info) else None
+            role = None if is_mask else ('segmentation' if i == _seg else 'fluorescence' if i == _fluor else None)
             self._last_channel_assignment.append({
                 'channel_num': channel_num,
                 'layer_name': name,
+                'role': role,
                 'source_path': file_path,
                 'source_stem': os.path.splitext(os.path.basename(file_path))[0],
                 'source_suffix': os.path.splitext(file_path)[1].lower(),
@@ -770,6 +774,9 @@ class _DialogsMixin:
             })
 
             self.load_into_viewer(channel_data, name=name, is_mask=is_mask)
+            # The explicit name lives behind the scenes: source file + channel, and the workflow role.
+            stamp_full_name(self.viewer.layers[-1], file_path, name, role,
+                            role_chosen=isinstance(_chosen_seg, int))
 
             # Tag the channel's IDENTITY on the layer so downstream selection can query tags
             # instead of relying on load order (which is what made DAPI and the condensate
@@ -778,6 +785,6 @@ class _DialogsMixin:
             if not is_mask:
                 try:
                     self._tag_channel_identity(info, channel_num,
-                                               is_condensate=(_condensate_idx == channel_num))
+                                               is_condensate=(_condensate_idx == i))
                 except Exception:
                     pass

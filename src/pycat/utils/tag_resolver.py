@@ -61,10 +61,22 @@ def matches(layer, query):
     a resolver ends up choosing the wrong thing.
     """
     for key, wanted in query.items():
-        if key in ('prefer', 'exclude'):
+        if key in ('prefer', 'exclude', 'why'):
+            continue
+        if key.startswith('!'):
+            # A NEGATIVE term: the layer must not carry this value. Here a missing tag DOES pass —
+            # "not intensity-destroyed" is true of a raw image that never had the tag.
+            actual = get_tag(layer, key[1:])
+            banned = wanted if isinstance(wanted, (list, tuple, set)) else [wanted]
+            if actual is not None and actual in banned:
+                return False
             continue
         actual = get_tag(layer, key)
         if actual is None:
+            # A list that includes None (JSON null) explicitly accepts "this tag is absent" — e.g.
+            # op in [null, 'upscale']: untouched, or only geometrically changed.
+            if isinstance(wanted, (list, tuple, set)) and None in wanted:
+                continue
             return False
         if isinstance(wanted, (list, tuple, set)):
             if actual not in wanted:
@@ -78,10 +90,13 @@ def _describe(query):
     """The query, in words. This is what the user is told when nothing matches."""
     parts = []
     for key, value in query.items():
-        if key in ('prefer', 'exclude'):
+        if key in ('prefer', 'exclude', 'why'):
+            continue
+        if key.startswith('!'):
+            parts.append(f"{key[1:]} is not {value}")
             continue
         if isinstance(value, (list, tuple, set)):
-            parts.append(f"{key} is one of {sorted(value)}")
+            parts.append(f"{key} is one of {sorted(str(v) for v in value)}")
         else:
             parts.append(f"{key} = {value}")
     return ', '.join(parts) or 'anything'

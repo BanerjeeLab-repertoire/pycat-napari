@@ -153,7 +153,15 @@ def test_NO_lazy_wrapper_ANYWHERE_materialises_itself():
     #
     # *It is exempt because it is a different thing, not because it is inconvenient.* Anything
     # added here needs the same argument in writing.
-    _IN_MEMORY = {'_KeyframeMaskStack'}
+    #
+    # `RawCountFrames` (file_io/movie_source.py) IS file-backed, and its `__array__` reads the whole
+    # movie. It is exempt for a different reason, written here as required: it exists only in BATCH --
+    # `_load_stack` returns it, nothing puts it in a napari layer, so no thumbnail / contrast estimate /
+    # layer refresh can ever call it. A batch step that calls `np.asarray` on it is asking for the whole
+    # movie, which is exactly what the pre-lazy batch loader always gave every step up front; steps that
+    # read frame by frame never trigger it. (Its disk-backed sibling `FrameStore` CAN become a layer, so it
+    # refuses.)
+    _IN_MEMORY = {'_KeyframeMaskStack', 'RawCountFrames'}
 
     for path in sorted(_SOURCE.rglob("*.py")):
         source = path.read_text(encoding='utf-8', errors='ignore')

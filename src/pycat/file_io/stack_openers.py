@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import numpy as np
 import skimage as sk
+from pycat.file_io.channel_display_names import stack_channel_label
 from pycat.file_io.image_reader import open_image, read_plane
 from pycat.file_io.readers.mask_reader import read_2d_mask_channels
 from pycat.file_io.readers.ims_reader import (
@@ -181,7 +182,7 @@ class _StackOpenersMixin:
             _ch_infos = resolve_channel_identity_on_load(pos_path, _ch_infos)
             for _pos, channel_idx in enumerate(channels_to_load):
                 _ch_info = _ch_infos[_pos]
-                _ch_label    = _ch_info['layer_name']
+                _ch_label    = stack_channel_label(_ch_info, channel_idx, pos_path, len(channels_to_load))
                 _ch_colormap = suggest_colormap(_ch_info['bucket'])
                 debug_log(f"file_io: IMS channel {channel_idx} -> "
                           f"name='{_ch_info.get('raw_name')}' label='{_ch_label}' "
@@ -196,13 +197,13 @@ class _StackOpenersMixin:
                         _raw = pos_reader[0, channel_idx, 0, :, :]
                     frame = to_unit_float32(_raw, getattr(_raw, 'dtype', None))
                     self.load_into_viewer(
-                        frame, name=f"{self.base_file_name} {_ch_label}{pos_suffix}")
+                        frame, name=f"{_ch_label}{pos_suffix}")
                     channel_data = frame
 
                 elif n_z == 1:
                     # Pure time series (T, Y, X) — direct reader path, bypasses
                     # the zarr-store adapter that can raise KeyError on valid chunks.
-                    layer_name = f"{self.base_file_name} {_ch_label} Stack{pos_suffix}"
+                    layer_name = f"{_ch_label} Stack{pos_suffix}"
                     lazy_tyx = _ImsReaderTYX(pos_reader, channel_idx,
                                              suppress_ctx=_suppress_ims_chunk_prints)
                     if channel_idx == 0 and pos_path == file_path:
@@ -251,7 +252,7 @@ class _StackOpenersMixin:
 
                 elif n_t == 1:
                     # Pure z-stack (Z, Y, X), no time dimension — lazy, on demand.
-                    layer_name = f"{self.base_file_name} {_ch_label} Z-Stack{pos_suffix}"
+                    layer_name = f"{_ch_label} Z-Stack{pos_suffix}"
                     lazy_zyx = _ImsReaderZYX(pos_reader, channel_idx, t=0,
                                              suppress_ctx=_suppress_ims_chunk_prints)
                     if channel_idx == 0 and pos_path == file_path:
@@ -290,7 +291,7 @@ class _StackOpenersMixin:
                     # lazy 4D array is handed to napari, which natively
                     # adds both a T slider and a Z slider — no data lost,
                     # nothing materialised until the user scrubs to it.
-                    layer_name = f"{self.base_file_name} {_ch_label} T-Z Stack{pos_suffix}"
+                    layer_name = f"{_ch_label} T-Z Stack{pos_suffix}"
                     lazy_tzyx = _ImsReaderTZYX(pos_reader, channel_idx,
                                                suppress_ctx=_suppress_ims_chunk_prints)
                     if channel_idx == 0 and pos_path == file_path:
@@ -489,12 +490,12 @@ class _StackOpenersMixin:
             for _pos, channel_idx in enumerate(channels_to_load):
                 _ch_info = _ch_infos[_pos]
 
-                _ch_label    = _ch_info['layer_name']
+                _ch_label    = stack_channel_label(_ch_info, channel_idx, file_path, len(channels_to_load))
                 _ch_colormap = suggest_colormap(_ch_info['bucket'])
 
                 if not reader_has_structure:
                     # tifffile fallback — single (T,H,W), no Z/scene metadata
-                    layer_name = f"{self.base_file_name} {_ch_label} Stack{scene_suffix}"
+                    layer_name = f"{_ch_label} Stack{scene_suffix}"
                     _wrapper, _refs, _warns = build_tifffile_fallback_wrapper(
                         arr, lazy_array_source_cls=_LazyArraySource)
                     self._add_lazy_stack_layer(
@@ -514,11 +515,11 @@ class _StackOpenersMixin:
                     frame = to_unit_float32(_raw, getattr(_raw, 'dtype', None))
                     self.load_into_viewer(
                         frame,
-                        name=f"{self.base_file_name} {_ch_label}{scene_suffix}")
+                        name=f"{_ch_label}{scene_suffix}")
 
                 elif n_z == 1:
                     # Pure time series (T, Y, X): the tifffile-page fast path (or the reader's dask).
-                    layer_name = f"{self.base_file_name} {_ch_label} Stack{scene_suffix}"
+                    layer_name = f"{_ch_label} Stack{scene_suffix}"
                     _wrapper, _refs, _warns = build_timeseries_wrapper(
                         file_path, ext, image, channel_idx, n_t, n_c, H, W,
                         tiff_page_stack_cls=_TiffPageStack,
@@ -532,7 +533,7 @@ class _StackOpenersMixin:
                     # Pure z-stack (Z, Y, X). TIFF reads natively via `_TiffPageStackZYX` — before
                     # 1.6.71 this branch was dask-only and a z-stack TIFF did NOT load (BioIO's
                     # TIFF path dies on zarr 3.2).
-                    layer_name = f"{self.base_file_name} {_ch_label} Z-Stack{scene_suffix}"
+                    layer_name = f"{_ch_label} Z-Stack{scene_suffix}"
                     _wrapper, _refs, _warns = build_zstack_wrapper(
                         file_path, ext, image, channel_idx, n_z, n_c, H, W,
                         tiff_zstack_cls=_TiffPageStackZYX,
@@ -546,7 +547,7 @@ class _StackOpenersMixin:
                     # Nested time-series-with-z-stack (T, Z, Y, X) — a genuine lazy 4D array; napari
                     # adds a T slider AND a Z slider automatically. One plane per slider move, so the
                     # window opens immediately (the old code transcoded the whole channel first).
-                    layer_name = f"{self.base_file_name} {_ch_label} T-Z Stack{scene_suffix}"
+                    layer_name = f"{_ch_label} T-Z Stack{scene_suffix}"
                     _wrapper, _refs, _warns = build_tzstack_wrapper(
                         file_path, ext, image, channel_idx, n_t, n_z, n_c, H, W,
                         tiff_tzstack_cls=_TiffPageStackTZYX,
@@ -665,11 +666,11 @@ class _StackOpenersMixin:
         _ch_infos = resolve_channel_identity_on_load(file_path, _ch_infos)
         for channel_idx in range(n_c):
             _ch_info = _ch_infos[channel_idx]
-            _ch_label = _ch_info.get('layer_name', f'C{channel_idx}')
+            _ch_label = stack_channel_label(_ch_info, channel_idx, file_path, n_c)
             _ch_colormap = suggest_colormap(_ch_info.get('bucket', 'unknown'))
 
             lazy = reader.channel_stack(channel_idx)
-            layer_name = f"{self.base_file_name} {_ch_label} Stack"
+            layer_name = f"{_ch_label} Stack"
             # One frame for contrast; without explicit limits napari calls np.asarray() on the whole
             # lazy stack (→ __array__, which REFUSES) to auto-estimate — see the IMS path.
             try:

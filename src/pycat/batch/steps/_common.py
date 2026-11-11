@@ -41,11 +41,14 @@ def _derive_split_companion_path(primary_path: Path, primary_recorded_stem: str,
     return primary_path.with_name(new_stem + (companion_suffix or primary_path.suffix))
 
 
-def _source_path_for_recorded_channel(image_path: Path, channel_assignment, channel: int) -> Path:
-    """Return the actual file that should provide a recorded channel."""
+def _source_path_for_recorded_channel(image_path: Path, channel_assignment, channel: int, entry=None) -> Path:
+    """Return the actual file that should provide a recorded channel. Pass the recorded ``entry`` itself
+    when you have it: a multi-file open records ``channel_num`` 0 for EVERY file, so the number alone
+    cannot tell the files apart."""
     if not channel_assignment:
         return image_path
-    entry = next((e for e in channel_assignment if e.get('channel_num') == channel), None)
+    if entry is None:
+        entry = next((e for e in channel_assignment if e.get('channel_num') == channel), None)
     if not entry:
         return image_path
     source_stem = entry.get('source_stem')
@@ -62,6 +65,25 @@ def _source_path_for_recorded_channel(image_path: Path, channel_assignment, chan
             f"Split-channel companion file not found for {image_path.name}: expected {companion.name}. "
             f"Recorded companion stem was '{source_stem}'.")
     return companion
+
+
+def _ims_raw_plane(image_path, t=0, c=0, z=0):
+    """One raw-count (Y, X) plane of an Imaris .ims file, and its um/px (or None).
+
+    BioIO has no .ims reader, so ``open_image`` raised UnsupportedFileFormatError and batch could not
+    open an .ims file at all -- while the GUI opens it with imaris_ims_file_reader (``_open_stack_ims``).
+    This is that same reader, through the same helpers (``readers/ims_reader.py``)."""
+    from imaris_ims_file_reader.ims import ims as ImsReader
+    from pycat.file_io.readers.ims_reader import (_IMS_READ_LOCK, _ims_pixel_size_um,
+                                                  _suppress_ims_chunk_prints)
+    reader = ImsReader(str(image_path), squeeze_output=False)
+    with _IMS_READ_LOCK, _suppress_ims_chunk_prints():
+        raw = np.squeeze(np.asarray(reader[int(t), int(c), int(z), :, :]))
+    try:
+        um = _ims_pixel_size_um(reader, raw.shape[-1])
+    except Exception:  # broad-ok: optional_probe -- no pixel size is reported as None
+        um = None
+    return raw, um, reader
 
 
 def _load_image(image_path: Path, channel: int = 0):
@@ -122,36 +144,52 @@ def _load_image(image_path: Path, channel: int = 0):
             arr = arr.astype(np.uint16)
         return to_unit_float32(arr, arr.dtype)
 
-    microns_per_pixel = 1.0
+    # The pixel size comes back ONLY when the file's own is clearly correct, else None -- the caller then
+    # takes the user's (``utils.pixel_size``: recorded in the config, else the remembered user setting).
+    microns_per_pixel = None
+    if Path(image_path).suffix.lower() == '.ims':
+        from pycat.utils.pixel_size import file_pixel_size_if_clear
+        raw, um, _ = _ims_raw_plane(image_path, c=channel)
+        return _to_unit_float32_gui_convention(raw), file_pixel_size_if_clear(um)
     img = open_image(str(image_path))
     # `get_image_data` LOADS THE WHOLE SCENE (documented, both libraries). `read_plane`
     # pulls exactly one YX plane through the lazy API — which matters in batch, where this
     # runs once per file per step.
-    from pycat.file_io.image_reader import read_plane
-    data = read_plane(img, path=str(image_path), scene=0, t=0, c=channel)
+    from pycat.file_io.image_reader import read_plane, read_plane_samples
+    n_samples = int(getattr(img.dims, 'S', 1) or 1)
+    if n_samples > 1:
+        # RGB samples are channels in the GUI (``read_2d_image_channels``: channel c's samples in
+        # order), so recorded channel k is sample k % S of channel k // S -- the same pixels.
+        data = read_plane_samples(img, path=str(image_path), scene=0, t=0,
+                                  c=channel // n_samples)[..., channel % n_samples]
+    else:
+        data = read_plane(img, path=str(image_path), scene=0, t=0, c=channel)
     data = _to_unit_float32_gui_convention(data)
     try:
+        from pycat.utils.pixel_size import file_pixel_size_if_clear
         px_size = img.physical_pixel_sizes
-        microns_per_pixel = float(px_size.Y) if px_size.Y else 1.0
-    except Exception:  # broad-ok: optional_probe — pixel-size metadata probe → fallback (1.0 micron/px)
+        if px_size.X and px_size.Y:
+            microns_per_pixel = file_pixel_size_if_clear((float(px_size.X) + float(px_size.Y)) / 2.0, image=img)
+            if microns_per_pixel is not None:
+                microns_per_pixel = float(px_size.Y)       # the value batch has always used, when it is right
+    except Exception:  # broad-ok: optional_probe — an unreadable scale is "not clearly correct" (None)
         pass
     return data, microns_per_pixel
 
 
 def _load_stack(image_path: Path, channel: int = 0):
-    """Every T plane of one channel as a (T, H, W) array in RAW counts (dtype kept), or None for a single plane.
+    """One channel of the movie as a lazy (T, H, W) view in RAW counts (dtype kept), or None if not a movie.
 
-    The GUI's time-series layers hold the raw stack, and the time-series analyses are written against raw
-    counts (opto kinetics, partition, the camera offset). ``replay_open_stack`` used to delegate to
-    ``replay_open_image``, which reads ONE plane -- so a batch over a movie handed every time-series step a
-    2-D image and each skipped it as "not a (T, H, W) stack" (found by the real-data harness, 1.7.005)."""
-    from pycat.file_io.image_reader import read_plane
-    img = open_image(str(image_path))
-    n_t = int(getattr(img.dims, 'T', 1) or 1)
-    if n_t < 2:
-        return None
-    planes = [np.asarray(read_plane(img, path=str(image_path), scene=0, t=t, c=channel)) for t in range(n_t)]
-    return np.stack(planes)
+    The movie is opened exactly as the viewer opens it (`file_io.movie_source.open_movie`: the same per-format
+    lazy reader -- TIFF pages, Imaris, CZI) and read one frame at a time as the steps ask, so batch memory no
+    longer holds the movie, and ``.ims`` opens in batch as it does in the viewer (1.7.006). The time-series
+    analyses are written against raw counts (opto kinetics, partition, the camera offset), so the view hands
+    out the source's counts -- the values this loader has always produced. ``replay_open_stack`` used to
+    delegate to ``replay_open_image``, which reads ONE plane -- so a batch over a movie handed every
+    time-series step a 2-D image and each skipped it as "not a (T, H, W) stack" (real-data harness, 1.7.005)."""
+    from pycat.file_io.movie_source import RawCountFrames, open_movie
+    source = open_movie(image_path, channel)
+    return None if source is None else RawCountFrames(source)
 
 
 def _load_time_stack(image_path: Path, channel: int = 0):
@@ -187,9 +225,31 @@ def _session_time_stack(state: dict, image_path: Path, channel: int = 0):
     RGB frame leaves (H, W, 3) there, and taking that for a three-frame movie measured the wrong pixels."""
     image = state.get('image')
     dr = getattr(state.get('data_instance'), 'data_repository', {}) or {}
-    if image is not None and np.asarray(image).ndim == 3 and dr.get('timeseries_n_frames') == np.asarray(image).shape[0]:
-        return np.asarray(image)
+    if (image is not None and np.ndim(image) == 3 and dr.get('timeseries_n_frames') == np.shape(image)[0]
+            and int(channel) == int(state.get('_stack_channel', 0))):
+        return image                        # the lazy movie: FRAP / fusion / VPT / temperature read it per frame
+    # another channel than the one open_stack loaded (a FRAP/fusion step recorded channel 1): that channel
     return _load_time_stack(image_path, channel)
+
+
+def _resolve_entry_for_role(channel_assignment, role: str, default: int = 0):
+    """The recorded ``channel_assignment`` entry that plays a workflow ROLE ('Segmentation' /
+    'Fluorescence'), or None when nothing was recorded.
+
+    New recordings carry the role explicitly (``entry['role']``): the layer names are the user's own
+    (DAPI / GFP / Ch1) and say nothing about roles. Older recordings have no role field; for them the
+    legacy keyword match on the name decides, then the entry for channel ``default``."""
+    if not channel_assignment:
+        return None
+    target = role.lower()
+    if any('role' in e for e in channel_assignment):
+        hit = next((e for e in channel_assignment if (e.get('role') or '').lower() == target), None)
+        if hit is not None:
+            return hit
+    hit = next((e for e in channel_assignment if target in (e.get('layer_name') or '').lower()), None)
+    if hit is not None:
+        return hit
+    return next((e for e in channel_assignment if e.get('channel_num') == default), None)
 
 
 def _resolve_channel_for_layer(channel_assignment, layer_name_substring: str, default: int = 0) -> int:
@@ -224,6 +284,10 @@ def _resolve_channel_for_layer(channel_assignment, layer_name_substring: str, de
     if not channel_assignment:
         return default
     target = layer_name_substring.lower()
+    if any('role' in e for e in channel_assignment):
+        hit = next((e for e in channel_assignment if (e.get('role') or '').lower() == target), None)
+        if hit is not None:
+            return hit.get('channel_num', default)
     matches = [entry for entry in channel_assignment
                if target in entry.get('layer_name', '').lower()]
     if not matches:

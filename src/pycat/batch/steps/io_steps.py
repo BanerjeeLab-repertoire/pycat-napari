@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from pycat.file_io.image_reader import open_image
 from pycat.batch.steps._common import (
-    _get_data, _derive_split_companion_path, _source_path_for_recorded_channel, _load_image, _load_stack, _resolve_channel_for_layer, _save_array, _raw_counts, _normalize_to_float, _resolve_image_layer, _ivf_droplet_mask_and_image)
+    _get_data, _derive_split_companion_path, _source_path_for_recorded_channel, _load_image, _load_stack, _resolve_channel_for_layer, _resolve_entry_for_role, _save_array, _raw_counts, _normalize_to_float, _resolve_image_layer, _ivf_droplet_mask_and_image)
 from pycat.kernel import OperationService
 
 
@@ -126,6 +126,48 @@ def _replay_split_file_companion(state: dict, image_path: Path, params: dict) ->
     return True
 
 
+def _apply_batch_pixel_size(dr, file_um, params, image_path):
+    """The pixel size batch uses for a file, with the same provenance flags the GUI keeps.
+
+    The file's own scale when it is clearly correct (``_load_image`` returns None otherwise); else the
+    user's: the value recorded in the config when it was set in the GUI (``set_pixel_size``, applied by
+    ``replay_set_pixel_size``), else the last value the user entered (user settings), else none -- the 1.0
+    placeholder with both flags False, so lengths and areas come out NaN rather than in pixels-as-µm."""
+    from pycat.utils.pixel_size import remembered_user_pixel_size
+    if file_um is not None:
+        um, from_meta, confirmed, why = float(file_um), True, False, 'from the file'
+    else:
+        user = remembered_user_pixel_size()
+        if user is not None:
+            um, from_meta, confirmed, why = user, False, True, 'your saved pixel size (the file has no usable one)'
+        else:
+            um, from_meta, confirmed, why = 1.0, False, False, 'UNKNOWN: no usable scale in the file and none set'
+    dr['microns_per_pixel'] = um
+    dr['microns_per_pixel_sq'] = um ** 2
+    dr['pixel_size_from_metadata'] = from_meta
+    dr['pixel_size_confirmed'] = confirmed
+    print(f"[PyCAT Batch]   Pixel size {um:.5g} um/px for {Path(image_path).name}: {why}")
+
+
+def replay_set_pixel_size(state: dict, image_path: Path, params: dict, output_dir: Path):
+    """The pixel size the user set in the GUI. It replaces the file's scale only when that was not clearly
+    correct (a file that states a real, plausible scale keeps it), and it outranks the saved user setting."""
+    di = state.get('data_instance')
+    um = params.get('um_per_px')
+    if di is None or not um:
+        return
+    dr = di.data_repository
+    if dr.get('pixel_size_from_metadata'):
+        print(f"[PyCAT Batch]   Recorded pixel size {um} um/px not applied to {image_path.name}: "
+              f"the file's own scale ({dr.get('microns_per_pixel')}) is valid.")
+        return
+    dr['microns_per_pixel'] = float(um)
+    dr['microns_per_pixel_sq'] = float(um) ** 2
+    dr['pixel_size_from_metadata'] = False
+    dr['pixel_size_confirmed'] = True
+    print(f"[PyCAT Batch]   Pixel size {um} um/px for {image_path.name}: set by you when this workflow was recorded")
+
+
 def _new_data_instance(image_path, image, microns_per_pixel, params):
     """The per-file data repository replay_open_image starts from: path, scale and recorded sizes."""
     from pycat.data.data_modules import BaseDataClass
@@ -135,8 +177,7 @@ def _new_data_instance(image_path, image, microns_per_pixel, params):
     # it (`entity_ref.source_path_of`); without it every batch image stamped 'unknown/...', so cell 1 of
     # every image had ONE id and brushing the batch results lit up the wrong image's objects.
     data_instance.data_repository['file_path'] = str(image_path)
-    data_instance.data_repository['microns_per_pixel'] = microns_per_pixel
-    data_instance.data_repository['microns_per_pixel_sq'] = microns_per_pixel ** 2
+    _apply_batch_pixel_size(data_instance.data_repository, microns_per_pixel, params, image_path)
     data_instance.data_repository['cell_diameter'] = params.get('cell_diameter', 100)
     # object_size: falls back to the SAME image-size-based formula the GUI uses
     # as its own default at load time (file_io.py: `_last_channel.shape[0] //
@@ -181,10 +222,20 @@ def replay_open_image(state: dict, image_path: Path, params: dict, output_dir: P
 
     channel_assignment = params.get('channel_assignment')
 
-    seg_channel = _resolve_channel_for_layer(channel_assignment, 'Segmentation', default=0)
-    fluor_channel = _resolve_channel_for_layer(channel_assignment, 'Fluorescence', default=0)
+    # Which recorded channel plays each role: the recorded ROLE when present, else (older
+    # recordings) the 'Segmentation'/'Fluorescence' keyword in the name, else channel 0.
+    seg_entry = _resolve_entry_for_role(channel_assignment, 'Segmentation', default=0)
+    fluor_entry = _resolve_entry_for_role(channel_assignment, 'Fluorescence', default=0)
+    seg_channel = seg_entry.get('channel_num', 0) if seg_entry else 0
+    fluor_channel = fluor_entry.get('channel_num', 0) if fluor_entry else 0
+    fluor_is_seg = fluor_entry is seg_entry
 
-    seg_path = _source_path_for_recorded_channel(image_path, channel_assignment, seg_channel)
+    def _key(entry, ch):
+        # One recorded channel = (its source file, its channel number); channel_num alone repeats
+        # across the files of a multi-file open.
+        return ((entry or {}).get('source_stem'), ch)
+
+    seg_path = _source_path_for_recorded_channel(image_path, channel_assignment, seg_channel, entry=seg_entry)
     image, microns_per_pixel = _load_image(seg_path, channel=seg_channel if seg_path == image_path else 0)
 
     data_instance = _new_data_instance(image_path, image, microns_per_pixel, params)
@@ -195,8 +246,9 @@ def replay_open_image(state: dict, image_path: Path, params: dict, output_dir: P
 
     # Load the fluorescence channel separately if it differs from the
     # segmentation channel — used later by condensate segmentation/analysis
-    if fluor_channel != seg_channel:
-        fluor_path = _source_path_for_recorded_channel(image_path, channel_assignment, fluor_channel)
+    if not fluor_is_seg:
+        fluor_path = _source_path_for_recorded_channel(image_path, channel_assignment, fluor_channel,
+                                                       entry=fluor_entry)
         fluor_image, _ = _load_image(fluor_path, channel=fluor_channel if fluor_path == image_path else 0)
         state['fluorescence_image'] = fluor_image
         state['_fluorescence_source_name'] = f"{fluor_path.name} (channel {fluor_channel})"
@@ -224,9 +276,9 @@ def replay_open_image(state: dict, image_path: Path, params: dict, output_dir: P
     # by its assigned layer name so any channel can be referenced later,
     # not just the two primary seg/fluor roles.
     state['channels_by_name'] = {}
-    loaded_channel_cache = {seg_channel: image}
-    if fluor_channel != seg_channel:
-        loaded_channel_cache[fluor_channel] = state['fluorescence_image']
+    loaded_channel_cache = {_key(seg_entry, seg_channel): image}
+    if not fluor_is_seg:
+        loaded_channel_cache[_key(fluor_entry, fluor_channel)] = state['fluorescence_image']
 
     if channel_assignment:
         for entry in channel_assignment:
@@ -234,16 +286,17 @@ def replay_open_image(state: dict, image_path: Path, params: dict, output_dir: P
             layer_name = entry.get('layer_name')
             if ch_num is None or layer_name is None:
                 continue
-            if ch_num not in loaded_channel_cache:
-                extra_path = _source_path_for_recorded_channel(image_path, channel_assignment, ch_num)
+            key = _key(entry, ch_num)
+            if key not in loaded_channel_cache:
+                extra_path = _source_path_for_recorded_channel(image_path, channel_assignment, ch_num, entry=entry)
                 extra_image, _ = _load_image(extra_path, channel=ch_num if extra_path == image_path else 0)
-                loaded_channel_cache[ch_num] = extra_image
-            state['channels_by_name'][layer_name] = loaded_channel_cache[ch_num]
+                loaded_channel_cache[key] = extra_image
+            state['channels_by_name'][layer_name] = loaded_channel_cache[key]
             # The primary channel's OWN recorded name — see _replay_split_file_companion's
             # matching comment; _resolve_image_layer / _active_layer_channel_role check
             # this by name rather than array identity (upscaling leaves this entry's
             # identity stale).
-            if ch_num == seg_channel:
+            if key == _key(seg_entry, seg_channel):
                 state['_primary_channel_name'] = layer_name
 
         n_channels = len(channel_assignment)
@@ -252,7 +305,7 @@ def replay_open_image(state: dict, image_path: Path, params: dict, output_dir: P
               f"fluor_channel={fluor_channel} from recorded assignment)")
         if n_channels > 2:
             extra_names = [e['layer_name'] for e in channel_assignment
-                           if e.get('channel_num') not in (seg_channel, fluor_channel)]
+                           if e is not seg_entry and e is not fluor_entry]
             if extra_names:
                 print(f"[PyCAT Batch]   Additional channels available in "
                       f"state['channels_by_name']: {extra_names}")
@@ -282,8 +335,18 @@ def replay_open_stack(state: dict, image_path: Path, params: dict, output_dir: P
     state['image'] = stack
     state['preprocessed'] = stack
     state['fluorescence_image'] = stack if fluor_channel == seg_channel else _load_stack(image_path, fluor_channel)
+    state['_stack_channel'] = seg_channel
     state['data_instance'].data_repository['timeseries_n_frames'] = int(stack.shape[0])
-    print(f"[PyCAT Batch]   Loaded the whole stack: {stack.shape} {stack.dtype} (raw counts)")
+    # Every channel the GUI opened, under the layer name it got there, so a step that recorded
+    # 'C1-Transmitted Stack' reads channel 1 (the views are lazy: nothing is read until a step asks).
+    names, chans = params.get('channel_names'), params.get('channels')
+    if names and chans and len(names) == len(chans):
+        by_name = state.setdefault('channels_by_name', {})
+        for name, ch in zip(names, chans, strict=True):
+            by_name[name] = stack if int(ch) == seg_channel else _load_stack(image_path, int(ch))
+        if not state.get('_primary_channel_name') and seg_channel in chans:
+            state['_primary_channel_name'] = names[list(chans).index(seg_channel)]
+    print(f"[PyCAT Batch]   Opened the stack lazily: {stack.shape} {stack.dtype} (raw counts, read frame by frame)")
 
 
 def replay_save_and_clear(state: dict, image_path: Path, params: dict, output_dir: Path):

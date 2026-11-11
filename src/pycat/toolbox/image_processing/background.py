@@ -647,12 +647,12 @@ def run_enhanced_rb_gaussian_bg_removal(data_instance, viewer):
     enhanced_image = OperationService.produce('bg_removal_enhanced', {'image': image}, {'ball_radius': ball_radius})
 
     # Add the processed image as a new layer with an indicative name
-    _add_image(enhanced_image, viewer, name=f'Enhanced Background Removed {active_layer.name}')
+    _enh_layer = _add_image(enhanced_image, viewer, name=f'Enhanced Background Removed {active_layer.name}')
+    # Lineage via the REGISTERED op, so dropdowns find this layer by its op tag, not its name.
     try:
-        from pycat.utils import layer_tags as _LT
-        if len(viewer.layers):
-            _LT.mark_derived(viewer.layers[-1], active_layer, via='background_subtract')
-    except Exception:
+        from pycat.utils.tag_registry import tag_from_operation
+        tag_from_operation(_enh_layer, rb_gaussian_bg_removal_with_edge_enhancement, source_layer=active_layer)
+    except Exception:  # broad-ok: optional_probe — lineage metadata is auxiliary; never block the result
         pass
 
 

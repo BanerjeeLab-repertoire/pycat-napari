@@ -119,9 +119,8 @@ if TYPE_CHECKING:
 
 
 
-
 # The replay handlers moved to pycat.batch.steps (decomposition 1.6.150); _STEP_MAP imports them.
-from pycat.batch.steps.io_steps import (replay_open_image, replay_open_stack, replay_save_and_clear, replay_set_frame_range, replay_auto_crop_roi)
+from pycat.batch.steps.io_steps import (replay_open_image, replay_open_stack, replay_save_and_clear, replay_set_frame_range, replay_auto_crop_roi, replay_set_pixel_size)
 from pycat.batch.steps.preprocessing_steps import (replay_preprocessing, replay_upscaling, replay_calibration_correction)
 from pycat.batch.steps.segmentation_steps import (replay_cellpose_segmentation, replay_ts_cellpose_keyframe)
 from pycat.batch.steps.brightfield_steps import (replay_bf_preprocess, replay_bf_condensate_segmentation, replay_bf_condensate_analysis, replay_bf_cell_segmentation, replay_ivbf_preprocess, replay_ivbf_segmentation, replay_bf_od_metrics, replay_bf_per_cell_summary, replay_ivbf_field_summary, replay_ivbf_spatial_metrology, replay_ivbf_size_distribution)
@@ -201,6 +200,7 @@ def replay_background_removal(state: dict, image_path: Path, params: dict, outpu
 _STEP_MAP = {
     'open_image':               replay_open_image,
     'open_stack':               replay_open_stack,    # unified IMS + TIFF stack
+    'set_pixel_size':           replay_set_pixel_size,  # the scale the user set in the GUI
     'set_frame_range':          replay_set_frame_range,
     'auto_crop_roi':            replay_auto_crop_roi,
     'open_ims_file':            replay_open_stack,    # legacy key — keep for old configs

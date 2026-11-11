@@ -159,6 +159,24 @@ class BaseUIClass:
         """
         self.viewer = viewer
 
+    def _select_by_binding(self, dropdown, binding):
+        """Select the layer the tag binding resolves to (certain or likely). True if it selected one."""
+        try:
+            from pycat.utils.tag_resolver import AMBIGUOUS, NONE, resolve_binding
+            layer, confidence, reason = resolve_binding(self.viewer, binding)
+            if layer is None or confidence in (AMBIGUOUS, NONE):
+                return False
+            idx = dropdown.findText(layer.name)
+            if idx == -1:
+                return False
+            dropdown.setCurrentIndex(idx)
+            dropdown.setToolTip(reason)
+            return True
+        except RuntimeError:
+            return False                     # dropdown deleted
+        except Exception:      # broad-ok: optional_probe — a resolver failure falls back to the name hint
+            return False
+
     def _hint_matches(self, name_hint, layer_name):
         """Return True if layer_name is the intended target of name_hint.
 
@@ -278,8 +296,12 @@ class BaseUIClass:
                 self.update_dropdown_items(dropdown, layer_type)
             except RuntimeError:
                 return  # dropdown deleted
-            # Auto-select: if a name_hint was given and the new layer matches,
-            # switch to it so the user doesn't have to manually find it.
+            # Auto-select. The TAG binding decides first: it asks for what the step needs ("the
+            # fluorescence channel, intensities intact") whatever the layers are called. Only when it
+            # finds nothing (layers from an older session / another plugin carry no such tags) does the
+            # name hint fall back to matching a word in the layer name.
+            if binding and self._select_by_binding(dropdown, binding):
+                return
             if name_hint:
                 try:
                     new_name = event.value.name if hasattr(event, 'value') else ''
