@@ -24,6 +24,7 @@ from pycat.utils.general_utils import dtype_conversion_func
 from pycat.utils.tag_registry import tags_layer
 from pycat.toolbox.segmentation._common import _to_uint16_safe
 from pycat.toolbox.segmentation.watershed import apply_watershed_labeling
+from pycat.toolbox.segmentation.refinement_contrast import _robust_bg, _snr_conditions  # noqa: F401  (re-exported)
 
 
 # Diagnostic flag for puncta-refinement rejection logging. Set to True here, or
@@ -157,64 +158,6 @@ def _ring_masks(puncta_mask_holder, erode_r, gap_r, band_r, exclude_mask=None, m
     return interior, dilated, local_bg
 
 
-def _robust_bg(vals):
-    """Background level and spread as (median, MAD-sigma). **Robust on purpose.**
-
-    A plain mean/std is contaminated by NEIGHBOURING PUNCTA in the local ring:
-    measured, a bright (amp=60) punctum with 3 neighbours had its ring_std inflated
-    from 5 to 18, collapsing its CNR from 6.7 to 1.7. The metric was reporting
-    crowding, not contrast, and a threshold calibrated against it would have deleted
-    real puncta.
-    """
-    v = np.asarray(vals, dtype=float).ravel()
-    if v.size < 4:
-        return (float(np.mean(v)) if v.size else 0.0,
-                float(np.std(v)) if v.size else 1.0)
-    med = float(np.median(v))
-    mad = 1.4826 * float(np.median(np.abs(v - med)))
-    return med, (mad if mad > 0 else float(np.std(v)) or 1.0)
-
-
-def _snr_conditions(img_dilated_object_mean, img_local_bg_pixels, cell_bg_iqr,
-                    local_snr_threshold, global_snr_threshold):
-    """The two SNR rejections, as CONTRAST to noise rather than a bare ratio.
-
-    This used to be `object_mean / bg_std` — NO background subtraction. The camera
-    pedestal is in the numerator and not the denominator, so the "SNR" scaled with
-    the pedestal:
-
-        pedestal 500  -> reported "SNR" 115
-        pedestal 2000 -> reported "SNR" 416
-
-    The gate rejects when SNR <= threshold, and the threshold is 1.0 — so it
-    rejected only when `object_mean <= bg_std`. On any camera with a positive
-    background that NEVER happens: a "punctum" of pure noise with zero contrast has
-    object_mean 120 against bg_std 5, and is kept.
-
-    The correct quantity is contrast above background in units of background NOISE,
-    which is pedestal-invariant:
-
-        CNR = (object_mean - background) / background_noise
-
-    Calibrated against ground truth (12 fields, 8 puncta each):
-
-        SPURIOUS (pure noise)  median CNR 0.0, 95th pct 0.4
-        REAL punctum amp=8     median 0.8   (at the detection limit)
-        REAL punctum amp=15    median 1.6
-        REAL punctum amp=30    median 3.2
-        REAL punctum amp=120   median 12.7
-
-    Spurious detections top out at 0.4, so a threshold of 1.0 separates noise from
-    real puncta. `cell_bg_iqr` is the cell background with outliers already removed.
-    """
-    eps = np.finfo(np.float32).eps
-    loc_med, loc_sd = _robust_bg(img_local_bg_pixels)
-    cell_med, cell_sd = _robust_bg(cell_bg_iqr)
-    local_cnr = (img_dilated_object_mean - loc_med) / (loc_sd + eps)
-    global_cnr = (img_dilated_object_mean - cell_med) / (cell_sd + eps)
-    return (local_cnr <= local_snr_threshold, global_cnr <= global_snr_threshold)
-
-
 def _report_refinement_drops(dropped, reason_counts, n_in):
     """**Tell the user what the filter did.** Shared by both implementations.
 
@@ -258,7 +201,8 @@ def _report_refinement_drops(dropped, reason_counts, n_in):
             summary='Puncta filtering by size/shape/intensity', target='punctum')
 def puncta_refinement_filtering_func(original_img, processed_img, puncta_mask, cell_mask, labeled_puncta_mask, min_spot_radius,
                                      kurtosis_threshold=-3.0, local_snr_threshold=1.0, global_snr_threshold=1.0,
-                                     intensity_hwhm_scale=1.17, max_area_fraction=0.25):
+                                     intensity_hwhm_scale=1.17, max_area_fraction=0.25,
+                                     object_contrast=False):
     """
     Refines a segmentation mask by filtering based on intensity, size, shape, and local background
     conditions. It aims to ensure that detected objects are valid and significant relative to
@@ -451,7 +395,7 @@ def puncta_refinement_filtering_func(original_img, processed_img, puncta_mask, c
         # default) kept the dead pedestal-scaled formula this replaced.
         local_snr_condition, global_snr_condition = _snr_conditions(
             img_dilated_object_mean, img_local_bg_pixels, cell_bg_iqr,
-            local_snr_threshold, global_snr_threshold)
+            local_snr_threshold, global_snr_threshold, img_object_mean if object_contrast else None)
 
         # If any of the conditions are met, remove the object from the mask
         _reasons = []
@@ -506,7 +450,8 @@ def puncta_refinement_filtering_func(original_img, processed_img, puncta_mask, c
 
 def puncta_refinement_filtering_func_fast(original_img, processed_img, puncta_mask, cell_mask, labeled_puncta_mask, min_spot_radius,
                                           kurtosis_threshold=-3.0, local_snr_threshold=1.0, global_snr_threshold=1.0,
-                                          intensity_hwhm_scale=1.17, max_area_fraction=0.25):
+                                          intensity_hwhm_scale=1.17, max_area_fraction=0.25,
+                                          object_contrast=False):
     """
     Windowed (fast) equivalent of ``puncta_refinement_filtering_func``.
 
@@ -644,7 +589,7 @@ def puncta_refinement_filtering_func_fast(original_img, processed_img, puncta_ma
         # other checks. Ground truth: 0 real puncta lost, 128 spurious removed.
         local_snr_condition, global_snr_condition = _snr_conditions(
             img_dilated_object_mean, img_local_bg_pixels, cell_bg_iqr,
-            local_snr_threshold, global_snr_threshold)
+            local_snr_threshold, global_snr_threshold, img_object_mean if object_contrast else None)
 
         _reasons = []
         if local_intensity_condition: _reasons.append('local_intensity')
@@ -680,7 +625,8 @@ def puncta_refinement_filtering_func_fast(original_img, processed_img, puncta_ma
 
 def puncta_refinement_func(original_image, processed_image, puncta_mask, cell_mask, min_spot_radius=2,
                            kurtosis_threshold=-3.0, local_snr_threshold=1.0, global_snr_threshold=1.0,
-                           intensity_hwhm_scale=1.17, max_area_fraction=0.25, fast=None):
+                           intensity_hwhm_scale=1.17, max_area_fraction=0.25, fast=None,
+                           object_contrast=False):
     """
     Refines a puncta mask through a series of image processing steps, including smoothing,
     morphological operations, refinement filtering, and watershed segmentation. This
@@ -704,6 +650,9 @@ def puncta_refinement_func(original_image, processed_image, puncta_mask, cell_ma
     min_spot_radius : float, optional
         The minimum radius of puncta, which influences several processing steps including
         smoothing and watershed segmentation. Default is 2.
+    object_contrast : bool, optional
+        Measure the global contrast test on the object itself rather than on the object grown
+        by the ring margin (`_snr_conditions`). For irregular condensates. Default False.
 
     Returns
     -------
@@ -751,7 +700,7 @@ def puncta_refinement_func(original_image, processed_image, puncta_mask, cell_ma
         original_img, processed_img, puncta_mask, cell_mask, labeled_puncta_mask, min_spot_radius,
         kurtosis_threshold=kurtosis_threshold, local_snr_threshold=local_snr_threshold,
         global_snr_threshold=global_snr_threshold, intensity_hwhm_scale=intensity_hwhm_scale,
-        max_area_fraction=max_area_fraction)
+        max_area_fraction=max_area_fraction, object_contrast=object_contrast)
     # Apply watershed segmentation to separate closely positioned puncta
     watershed_puncta_mask = apply_watershed_labeling(original_img, refined_puncta_mask, sigma=min_spot_radius/2)
     # Deprecated method involving cv2 watershed 
@@ -762,7 +711,7 @@ def puncta_refinement_func(original_image, processed_image, puncta_mask, cell_ma
         original_img, processed_img, refined_puncta_mask, cell_mask, watershed_puncta_mask, min_spot_radius,
         kurtosis_threshold=kurtosis_threshold, local_snr_threshold=local_snr_threshold,
         global_snr_threshold=global_snr_threshold, intensity_hwhm_scale=intensity_hwhm_scale,
-        max_area_fraction=max_area_fraction)
+        max_area_fraction=max_area_fraction, object_contrast=object_contrast)
     # Final morphological opening to clean up the segmentation
     refined_mask = binary_morph_operation(refined_puncta_mask, iterations=1, element_size=1, element_shape='Disk', mode='Opening')
 
