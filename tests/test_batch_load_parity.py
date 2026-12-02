@@ -31,7 +31,7 @@ def test_open_stack_registers_every_channel_by_layer_name(two_channel_movie):
     from pycat.batch.steps._common import _resolve_image_layer
     from pycat.batch.steps.io_steps import replay_open_stack
     path, data = two_channel_movie
-    state = {'_auto_ball_radius': False}
+    state = {'_auto_ball_radius': False, '_batch_pixel_size': (0.1, 'test')}
     replay_open_stack(state, path, {'channels': [0, 1], 'channel_names': ['C0 Stack', 'C1 Stack'],
                                     'n_timepoints': 4, 'n_z': 1}, path.parent)
     assert np.array_equal(materialize_stack(state['image'], dtype=None), data[:, 0])
@@ -43,7 +43,7 @@ def test_session_time_stack_honours_a_recorded_channel(two_channel_movie):
     from pycat.batch.steps._common import _session_time_stack
     from pycat.batch.steps.io_steps import replay_open_stack
     path, data = two_channel_movie
-    state = {'_auto_ball_radius': False}
+    state = {'_auto_ball_radius': False, '_batch_pixel_size': (0.1, 'test')}
     replay_open_stack(state, path, {'channels': [0, 1], 'n_timepoints': 4, 'n_z': 1}, path.parent)
     assert np.array_equal(materialize_stack(_session_time_stack(state, path, 0), dtype=None), data[:, 0])
     assert np.array_equal(materialize_stack(_session_time_stack(state, path, 1), dtype=None), data[:, 1])

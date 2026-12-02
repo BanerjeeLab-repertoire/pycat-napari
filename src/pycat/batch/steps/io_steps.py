@@ -126,32 +126,35 @@ def _replay_split_file_companion(state: dict, image_path: Path, params: dict) ->
     return True
 
 
-def _apply_batch_pixel_size(dr, file_um, params, image_path):
+def _apply_batch_pixel_size(dr, file_um, run_um, image_path):
     """The pixel size batch uses for a file, with the same provenance flags the GUI keeps.
 
-    The file's own scale when it is clearly correct (``_load_image`` returns None otherwise); else the
-    user's: the value recorded in the config when it was set in the GUI (``set_pixel_size``, applied by
-    ``replay_set_pixel_size``), else the last value the user entered (user settings), else none -- the 1.0
-    placeholder with both flags False, so lengths and areas come out NaN rather than in pixels-as-µm."""
-    from pycat.utils.pixel_size import remembered_user_pixel_size
+    The file's own scale when it is clearly correct (``_load_image`` returns None otherwise); else the run's:
+    set when the workflow was recorded, or given at the batch-start gate (``batch.pixel_size_gate``). With
+    neither, the file is refused -- there is no default."""
     if file_um is not None:
         um, from_meta, confirmed, why = float(file_um), True, False, 'from the file'
+    elif run_um and run_um[0]:
+        um, from_meta, confirmed, why = float(run_um[0]), False, True, f'{run_um[1]} (the file has no usable one)'
     else:
-        user = remembered_user_pixel_size()
-        if user is not None:
-            um, from_meta, confirmed, why = user, False, True, 'your saved pixel size (the file has no usable one)'
-        else:
-            um, from_meta, confirmed, why = 1.0, False, False, 'UNKNOWN: no usable scale in the file and none set'
+        from pycat.batch.pixel_size_gate import probe_file_pixel_size
+        from pycat.utils.errors import MetadataUnavailableError
+        raise MetadataUnavailableError(
+            f"{Path(image_path).name}: {probe_file_pixel_size(image_path)[1]}, and no pixel size was set for "
+            f"this batch. Record the workflow with the pixel size set, or start the batch from the GUI, which "
+            f"asks for it.")
     dr['microns_per_pixel'] = um
     dr['microns_per_pixel_sq'] = um ** 2
     dr['pixel_size_from_metadata'] = from_meta
     dr['pixel_size_confirmed'] = confirmed
+    dr['pixel_size_source'] = why
     print(f"[PyCAT Batch]   Pixel size {um:.5g} um/px for {Path(image_path).name}: {why}")
 
 
 def replay_set_pixel_size(state: dict, image_path: Path, params: dict, output_dir: Path):
     """The pixel size the user set in the GUI. It replaces the file's scale only when that was not clearly
-    correct (a file that states a real, plausible scale keeps it), and it outranks the saved user setting."""
+    correct (a file that states a real, plausible scale keeps it). The batch-start gate already applied it
+    at open (``batch.pixel_size_gate.run_pixel_size``); this keeps older replays that call it directly."""
     di = state.get('data_instance')
     um = params.get('um_per_px')
     if di is None or not um:
@@ -168,7 +171,7 @@ def replay_set_pixel_size(state: dict, image_path: Path, params: dict, output_di
     print(f"[PyCAT Batch]   Pixel size {um} um/px for {image_path.name}: set by you when this workflow was recorded")
 
 
-def _new_data_instance(image_path, image, microns_per_pixel, params):
+def _new_data_instance(image_path, image, microns_per_pixel, params, run_um=None):
     """The per-file data repository replay_open_image starts from: path, scale and recorded sizes."""
     from pycat.data.data_modules import BaseDataClass
 
@@ -177,7 +180,7 @@ def _new_data_instance(image_path, image, microns_per_pixel, params):
     # it (`entity_ref.source_path_of`); without it every batch image stamped 'unknown/...', so cell 1 of
     # every image had ONE id and brushing the batch results lit up the wrong image's objects.
     data_instance.data_repository['file_path'] = str(image_path)
-    _apply_batch_pixel_size(data_instance.data_repository, microns_per_pixel, params, image_path)
+    _apply_batch_pixel_size(data_instance.data_repository, microns_per_pixel, run_um, image_path)
     data_instance.data_repository['cell_diameter'] = params.get('cell_diameter', 100)
     # object_size: falls back to the SAME image-size-based formula the GUI uses
     # as its own default at load time (file_io.py: `_last_channel.shape[0] //
@@ -238,7 +241,8 @@ def replay_open_image(state: dict, image_path: Path, params: dict, output_dir: P
     seg_path = _source_path_for_recorded_channel(image_path, channel_assignment, seg_channel, entry=seg_entry)
     image, microns_per_pixel = _load_image(seg_path, channel=seg_channel if seg_path == image_path else 0)
 
-    data_instance = _new_data_instance(image_path, image, microns_per_pixel, params)
+    data_instance = _new_data_instance(image_path, image, microns_per_pixel, params,
+                                       run_um=state.get('_batch_pixel_size'))
 
     state['image'] = image
     state['preprocessed'] = image.copy()

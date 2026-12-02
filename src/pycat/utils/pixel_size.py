@@ -441,10 +441,10 @@ def z_step_um_or_default(data_repository, default=1.0, context=''):
 
 # ── The user's own pixel size, for batch (2026-11-09) ─────────────────────────────────────────────
 #
-# Batch has no gate to ask at. So a file's scale is used only when it is CLEARLY correct (a real tag,
-# physically plausible, not a script's unitless 1/1 placeholder); otherwise the scale the USER gave
-# decides: the value recorded in the config when they set it in the GUI, else the last value they
-# entered (kept in the user settings), else none -- unscaled, lengths NaN -- never a silent guess.
+# A file's scale is used only when it is CLEARLY correct (a real tag, physically plausible, not a script's
+# unitless 1/1 placeholder); otherwise the scale the USER gave decides: the value recorded in the config
+# when they set it in the GUI, else the value they give at the batch-start gate (``batch.pixel_size_gate``).
+# The last value they entered (user settings) only pre-fills that gate; it is never applied unasked.
 
 USER_PIXEL_SIZE_KEY = 'acquisition.pixel_size_um'
 

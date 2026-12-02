@@ -1,6 +1,40 @@
 ## [Unreleased]
 
 ### Fixed
+- **Batch never guesses a pixel size.** It used to take any number a file carried and fall back to 1.0 um/px
+  without saying so. Now every file's scale is settled before the run starts (`batch/pixel_size_gate.py`):
+  - the file's own, only when it is clearly correct (a real tag, physically plausible, not a script's unitless
+    1/1);
+  - else the pixel size set in the GUI while the workflow was recorded (recorded as a `set_pixel_size` step);
+  - else the batch dialog asks once, before anything runs, listing each such file and why its own was
+    rejected. Cancel and the batch does not start. The last value entered pre-fills the box and is never
+    applied without asking.
+
+  A run started without the GUI must give it (`batch_pixel_size_um` in the config, or a recorded
+  `set_pixel_size`); otherwise each such file stops with `MetadataUnavailableError`. Each run writes
+  `pixel_sizes.csv`: every file's pixel size and where it came from. **Changes every um column for files whose
+  tag was implausible or missing**: those were in pixels, or 25400x off, before.
+- **Batch loads what the GUI loads.** `validation/load_parity.py` opens real files through the GUI loader,
+  replays the recorded open step through batch and compares pixels, channel roles and pixel size.
+  - **RGB files crashed the 2-D open.** BioIO's `S` axis is RGB *samples*, not scenes, so every PNG / RGB TIFF
+    asked for scene 1 of a one-scene file. Samples now load as channels (Red / Green / Blue), and batch's
+    recorded channel k is sample k.
+  - **Batch could not open `.ims` files** (BioIO has no Imaris reader). It now uses the GUI's reader.
+  - **Multi-channel movies ran every batch step on channel 0.** `open_stack` records the layer each channel
+    became (`channel_names`); batch registers every channel under that name, and a FRAP / fusion step that
+    recorded channel 1 reads channel 1.
+  - **A rejected pixel size came back.** The GUI's 2-D pixel-size recovery re-read the same corrupt tag the
+    plausibility check had just rejected and marked it "from metadata", so the pixel-size gate never opened.
+- **VPT viscosities were low, measured against expert results** (5 condensate movies; Box
+  `vpt_frap_expert_validation_20261109`). With both fixes, viscosity / expert is 0.94-0.98 on four movies.
+  - **Pixel-locked bead centres.** The 'fast' detection mode's intensity centroid was pulled toward the integer
+    pixel (13-16 % of centres within a tenth of a pixel of the grid point), so slow beads looked sub-diffusive
+    and the viscosity came out up to 25 % low. Centres are now the radial-symmetry estimate (Parthasarathy
+    2012). **Changes VPT bead positions and every result built on them.**
+  - **Batch replayed one movie's linking distance onto every movie.** The panel sets it from the movie's own
+    bead motion; batch now re-derives it per file the same way (`vpt.linking.auto_linking_distance_um`). A
+    distance the user typed is still replayed as recorded. A recording without `min_track_length` gets the
+    panel's default (200 frames), not 10.
 - **A dropped or opened .h5 stopped at "bioio has no reader installed for .h5 files".** An HDF5 file is a
   container, and a C-Trap (Bluelake) file holds force, distance, bead tracking, photon counts and sometimes
   confocal scans / kymographs at once. PyCAT now looks inside (`file_io/ctrap_h5.py`) and sends each kind of
@@ -8,6 +42,10 @@
   now callable as `FDCurveUI.load_path`); scans and kymographs to image layers through lumicks.pylake (without
   it, they are listed and the install named); plain >= 2-D image datasets of any HDF5 to image layers (read
   lazily when large). It always reports what the file contained and what was opened.
+
+### Changed
+- **Batch reads movies lazily** (`file_io/movie_source.py`), through the same per-format readers as the viewer,
+  frame by frame; large per-frame label stacks are kept on disk (`file_io/frame_store.py`).
 
 ### Added
 - **Irregular condensates: `object_contrast`** (condensate segmentation; GUI "Contrast on the object itself

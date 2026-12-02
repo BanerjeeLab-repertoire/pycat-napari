@@ -139,7 +139,7 @@ def test_batch_stamps_each_image_path_so_ids_are_unique_per_image(tmp_path):
         paths.append(p)
     states = []
     for p in paths:
-        st = {}
+        st = {'_batch_pixel_size': (0.1, 'test')}   # synthetic file: no pixel size of its own
         replay_open_image(st, p, {'file_path': str(p)}, tmp_path)
         states.append(st['data_instance'].data_repository['file_path'])
     assert states == [str(paths[0]), str(paths[1])]

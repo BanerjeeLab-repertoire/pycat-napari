@@ -283,6 +283,7 @@ class BatchWorker(QThread):
         self.output_dir = output_dir
         self.step_registry = step_registry
         self._cancelled = False
+        self._pixel_sizes = []     # (file, um/px, where it came from) -> pixel_sizes.csv
 
     def cancel(self):
         self._cancelled = True
@@ -419,6 +420,7 @@ class BatchWorker(QThread):
                 print(f"[PyCAT Batch] ERROR on {image_path.name}:\n{traceback.format_exc()}")
 
         print(f"[PyCAT Batch] {_consolidated.summary()}")
+        self._write_pixel_sizes(output_dir)
         # A provenance sidecar (feature units/definitions + software versions) next to the CSV, so the
         # consolidated table's reproducibility record travels with it (wire_orphans B2).
         try:
@@ -440,6 +442,17 @@ class BatchWorker(QThread):
             f"Batch complete — {total} file(s) processed.\n"
             f"Output: {output_dir}\n\n{summary}"
         )
+
+    def _write_pixel_sizes(self, output_dir):
+        """pixel_sizes.csv: each file's pixel size and where it came from (file, recorded, or the batch-start gate)."""
+        import csv
+        try:
+            with open(output_dir / 'pixel_sizes.csv', 'w', newline='', encoding='utf-8') as fh:
+                w = csv.writer(fh)
+                w.writerow(['file', 'um_per_px', 'source'])
+                w.writerows(self._pixel_sizes)
+        except OSError as exc:
+            print(f"[PyCAT Batch] pixel_sizes.csv not written: {exc}")
 
     def _reliability_context_for(self, records, image_name):
         """This image's reliability factors for the consolidated table's reliability columns — or None.
@@ -500,6 +513,10 @@ class BatchWorker(QThread):
         # Propagate the batch-level auto-ball_radius decision so the open_image
         # replay can estimate it per image when appropriate.
         state['_auto_ball_radius'] = getattr(self, '_auto_ball_radius', False)
+        # The pixel size for files without a clearly correct one of their own: recorded in the workflow, or
+        # given at the batch-start gate. None -> a file without its own is refused at open (no default).
+        from pycat.batch.pixel_size_gate import run_pixel_size
+        state['_batch_pixel_size'] = run_pixel_size(self.config)
         # A run-level calibration-curve path in the config activates the headless calibrated-concentration
         # (client_enrichment) step for every image — the reliability_index roadmap's config activation, so a
         # saved config (or a script) can turn on calibrated concentration without a per-step param. The step's
@@ -557,6 +574,10 @@ class BatchWorker(QThread):
         # Stash the raw image (set by the open_image step) so the consolidation step can compute this
         # image's reliability imaging-QC factor without re-loading it — used only for scored-family images.
         self._last_image = state.get('image')
+        _dr = getattr(state.get('data_instance'), 'data_repository', None) or {}
+        if isinstance(getattr(self, '_pixel_sizes', None), list):
+            self._pixel_sizes.append((image_path.name, _dr.get('microns_per_pixel'),
+                                      _dr.get('pixel_size_source', 'not opened: no pixel size')))
         # And the calibration verdict the client_enrichment step stashed (when a curve was configured), so the
         # reliability index can score the `calibration` factor instead of leaving it in `missing`.
         self._last_calibration = state.get('_calibration_validity')
@@ -744,6 +765,18 @@ class BatchDialog(QDialog):
                 f"Supported: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
             )
             return
+
+        # The pixel-size gate, before anything runs: files without a clearly correct pixel size of their own
+        # get the one set when the workflow was recorded, else the user gives it now. Never a default.
+        from pycat.batch.pixel_size_gate import RUN_PIXEL_SIZE_KEY, ask_pixel_size, files_without_pixel_size
+        missing = files_without_pixel_size(files, config)
+        if missing:
+            um = ask_pixel_size(missing, parent=self)
+            if um is None:
+                self._log.append("Batch not started: no pixel size given.")
+                return
+            config = dict(config, **{RUN_PIXEL_SIZE_KEY: um})
+            self._log.append(f"Pixel size {um:g} µm/px for {len(missing)} file(s) without a usable one.")
 
         output_dir = Path(folder) / "pycat_batch_results"
         self._last_files = files              # kept so _on_finished can open the brushable results workspace

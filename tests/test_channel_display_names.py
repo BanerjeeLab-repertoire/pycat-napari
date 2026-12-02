@@ -114,7 +114,7 @@ def test_multi_file_recording_replays_each_channel_from_its_own_file(tmp_path):
     tifffile.imwrite(str(new / 'Sample 7-DAPI.tif'), np.full((16, 16), 1000, np.uint16))
     tifffile.imwrite(str(new / 'Sample 7-GFP.tif'), np.full((16, 16), 3000, np.uint16))
     ca = [_entry(0, 'DAPI', 'Sample 1-DAPI', 'segmentation'), _entry(0, 'GFP', 'Sample 1-GFP', 'fluorescence')]
-    st = {}
+    st = {'_batch_pixel_size': (0.1, 'test')}   # synthetic files: no pixel size of their own
     replay_open_image(st, new / 'Sample 7-DAPI.tif',
                       {'file_path': str(rec / 'Sample 1-DAPI.tif'), 'channel_assignment': ca}, tmp_path)
     seg, fluor = float(np.mean(st['image'])), float(np.mean(st['fluorescence_image']))
