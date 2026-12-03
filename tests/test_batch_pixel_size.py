@@ -92,3 +92,16 @@ def test_runs_without_the_gui_must_name_a_pixel_size(tmp_path):
         gate.require_pixel_sizes([good, bad], {})
     gate.require_pixel_sizes([good, bad], {gate.RUN_PIXEL_SIZE_KEY: 0.1})
     gate.require_pixel_sizes([good, bad], _recorded(0.1))
+
+
+def test_a_bluelake_calibration_is_read_by_batch_and_the_gui_helper(tmp_path):
+    import json
+    from pycat.file_io.naming import _bluelake_pixel_size_um
+    path = tmp_path / 'bf.tiff'                      # a C-Trap camera TIFF: JSON description, no resolution tags
+    tifffile.imwrite(path, np.zeros((2, 32, 32), np.uint8),
+                     description=json.dumps({'Pixel calibration (nm/pix)': 85.696, 'Framerate (Hz)': 20.0}))
+    assert _bluelake_pixel_size_um(path) == pytest.approx(0.085696)
+    um, why = gate.probe_file_pixel_size(path)
+    assert um == pytest.approx(0.085696) and 'Bluelake' in why
+    _, dr = _open(path)                              # no gate answer needed: the file states its scale
+    assert dr['microns_per_pixel'] == pytest.approx(0.085696) and dr['pixel_size_from_metadata']

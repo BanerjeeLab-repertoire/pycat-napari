@@ -100,6 +100,9 @@ def read_stack_structure(file_path, ext, *, tiff_page_stack_cls, tiff_pixel_size
             _src = 'OME-XML'
             if _rec is None:
                 _rec = tiff_pixel_size_um(file_path); _src = 'TIFF resolution tags'
+            if _rec is None:
+                from pycat.file_io.naming import _bluelake_pixel_size_um
+                _rec = _bluelake_pixel_size_um(file_path); _src = 'Bluelake pixel calibration'
             if _rec is not None:
                 microns_per_pixel = _rec
                 debug_log(f"file_io: pixel size {_rec:.6f} µm/px recovered from {_src} "
@@ -151,6 +154,9 @@ def read_stack_structure(file_path, ext, *, tiff_page_stack_cls, tiff_pixel_size
         _src = 'OME-XML'
         if _rec is None:
             _rec = tiff_pixel_size_um(file_path); _src = 'TIFF resolution tags'
+        if _rec is None:
+            from pycat.file_io.naming import _bluelake_pixel_size_um
+            _rec = _bluelake_pixel_size_um(file_path); _src = 'Bluelake pixel calibration'
         if _rec is not None:
             microns_per_pixel = _rec
             debug_log(f"file_io: pixel size {_rec:.6f} µm/px recovered from {_src} "

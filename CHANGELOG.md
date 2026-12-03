@@ -1,6 +1,12 @@
 ## [Unreleased]
 
 ### Fixed
+- **C-Trap bright-field movies loaded without their pixel size.** Bluelake writes the camera calibration as JSON in
+  the TIFF description (`Pixel calibration (nm/pix)`), with no resolution tags. The metadata panel showed it, but
+  neither the viewer nor batch used it, so the pixel-size gate asked for a value the file states (a droplet-fusion
+  movie: 85.696 nm/px). The viewer's 2-D and movie loaders and batch now read it after OME-XML and the TIFF tags
+  (`file_io.naming.recover_pixel_size_um`). Batch also recovers OME-XML and TIFF-tag scales the reader misses, as
+  the viewer already did.
 - **Batch never guesses a pixel size.** It used to take any number a file carried and fall back to 1.0 um/px
   without saying so. Now every file's scale is settled before the run starts (`batch/pixel_size_gate.py`):
   - the file's own, only when it is clearly correct (a real tag, physically plausible, not a script's unitless

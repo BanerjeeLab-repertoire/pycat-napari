@@ -37,6 +37,10 @@ def probe_file_pixel_size(path):
                 um = float(px.Y)                          # the value batch uses (see _common._load_image)
     except Exception as exc:  # broad-ok: optional_probe -- an unreadable scale is "not clearly correct"
         return None, f'its pixel size could not be read ({type(exc).__name__})'
+    if um is None or (image is not None and is_unitless_tiff_placeholder(image, um, um))             or file_pixel_size_if_clear(um) is None:
+        rec, src = recovered_pixel_size(path)
+        if rec is not None:
+            return rec, f'from the file ({src})'
     if um is None:
         return None, 'the file has no pixel size'
     if image is not None and is_unitless_tiff_placeholder(image, um, um):
@@ -44,6 +48,18 @@ def probe_file_pixel_size(path):
     if file_pixel_size_if_clear(um) is None:
         return None, implausible_reason(um) or f'the file states {um:g} µm/px, which is not usable'
     return float(um), 'from the file'
+
+
+def recovered_pixel_size(path):
+    """``(µm/px, source)`` the reader missed but the GUI loaders recover (OME-XML, TIFF tags, Bluelake
+    calibration), when clearly correct; else ``(None, None)``. Not for .ims (the reader there is complete)."""
+    if Path(path).suffix.lower() == '.ims':
+        return None, None
+    from pycat.file_io.naming import recover_pixel_size_um
+    from pycat.utils.pixel_size import file_pixel_size_if_clear
+    um, src = recover_pixel_size_um(str(path))
+    um = file_pixel_size_if_clear(um)
+    return (um, src) if um is not None else (None, None)
 
 
 def recorded_pixel_size(config):

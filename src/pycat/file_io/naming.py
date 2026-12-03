@@ -89,6 +89,40 @@ def _tiff_pixel_size_um(file_path):
         return None
 
 
+def _bluelake_pixel_size_um(file_path):
+    """Read physical pixel size (µm/px) from a Lumicks Bluelake (C-Trap camera) TIFF.
+
+    Bluelake writes the camera calibration as JSON in the ImageDescription ('Pixel calibration (nm/pix)') and
+    no resolution tags, so neither the reader nor the baseline tags see it (a droplet-fusion bright-field movie
+    read as unscaled). Returns µm/px, or None when the file is not a Bluelake TIFF or the value is unusable.
+    """
+    try:
+        import json
+        import tifffile
+        with tifffile.TiffFile(file_path) as t:
+            tag = t.pages[0].tags.get('ImageDescription')
+            text = tag.value if tag is not None else ''
+            text = text.decode('utf-8', 'ignore') if isinstance(text, bytes) else str(text)
+            if not text.lstrip().startswith('{'):
+                return None
+            nm = float(json.loads(text).get('Pixel calibration (nm/pix)') or 0)
+            um = nm / 1000.0
+            return um if 1e-4 < um < 1e4 else None
+    except Exception:  # broad-ok: optional_probe — metadata probe — absent/unreadable input → None, never a wrong value
+        return None
+
+
+def recover_pixel_size_um(file_path):
+    """``(µm/px, source)`` from what a reader can miss: OME-XML (authoritative for OME-TIFF), then the baseline
+    TIFF tags, then a Bluelake calibration. ``(None, None)`` when none has a value."""
+    for fn, src in ((_ome_pixel_size_um, 'OME-XML'), (_tiff_pixel_size_um, 'TIFF resolution tags'),
+                    (_bluelake_pixel_size_um, 'Bluelake pixel calibration')):
+        um = fn(file_path)
+        if um is not None:
+            return um, src
+    return None, None
+
+
 def _ome_pixel_size_um(file_path):
     """Read physical pixel size (µm/px) from OME-XML PhysicalSizeX.
 

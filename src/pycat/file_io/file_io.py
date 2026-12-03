@@ -399,10 +399,8 @@ class FileIOClass(_LoadingMixin, _SessionActionsMixin, _DialogsMixin, _ProgressM
                 _dr = self.central_manager.active_data_class.data_repository
                 _cur = _dr.get('microns_per_pixel_sq', 1)
                 if abs(float(_cur) - 1.0) < 1e-9:
-                    _rec = _ome_pixel_size_um(file_path)
-                    _src = 'OME-XML'
-                    if _rec is None:
-                        _rec = _tiff_pixel_size_um(file_path); _src = 'TIFF tags'
+                    from pycat.file_io.naming import recover_pixel_size_um
+                    _rec, _src = recover_pixel_size_um(file_path)
                     # The sentinel can also mean update_metadata REJECTED the file's scale as
                     # physically impossible -- re-reading the same corrupt tag here put it straight
                     # back, marked "from metadata", and the pixel-size gate never opened (a 1240 µm/px

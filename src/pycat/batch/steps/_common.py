@@ -174,6 +174,9 @@ def _load_image(image_path: Path, channel: int = 0):
                 microns_per_pixel = float(px_size.Y)       # the value batch has always used, when it is right
     except Exception:  # broad-ok: optional_probe — an unreadable scale is "not clearly correct" (None)
         pass
+    if microns_per_pixel is None:      # what the reader missed, recovered as the GUI loaders do
+        from pycat.batch.pixel_size_gate import recovered_pixel_size
+        microns_per_pixel = recovered_pixel_size(image_path)[0]
     return data, microns_per_pixel
 
 
