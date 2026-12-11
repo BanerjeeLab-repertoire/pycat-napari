@@ -139,19 +139,18 @@ def _load_image(image_path: Path, channel: int = 0):
 
 
 def _load_stack(image_path: Path, channel: int = 0):
-    """Every T plane of one channel as a (T, H, W) array in RAW counts (dtype kept), or None for a single plane.
+    """One channel of the movie as a lazy (T, H, W) view in RAW counts (dtype kept), or None if not a movie.
 
-    The GUI's time-series layers hold the raw stack, and the time-series analyses are written against raw
-    counts (opto kinetics, partition, the camera offset). ``replay_open_stack`` used to delegate to
-    ``replay_open_image``, which reads ONE plane -- so a batch over a movie handed every time-series step a
-    2-D image and each skipped it as "not a (T, H, W) stack" (found by the real-data harness, 1.7.005)."""
-    from pycat.file_io.image_reader import read_plane
-    img = open_image(str(image_path))
-    n_t = int(getattr(img.dims, 'T', 1) or 1)
-    if n_t < 2:
-        return None
-    planes = [np.asarray(read_plane(img, path=str(image_path), scene=0, t=t, c=channel)) for t in range(n_t)]
-    return np.stack(planes)
+    The movie is opened exactly as the viewer opens it (`file_io.movie_source.open_movie`: the same per-format
+    lazy reader -- TIFF pages, Imaris, CZI) and read one frame at a time as the steps ask, so batch memory no
+    longer holds the movie, and ``.ims`` opens in batch as it does in the viewer (1.7.006). The time-series
+    analyses are written against raw counts (opto kinetics, partition, the camera offset), so the view hands
+    out the source's counts -- the values this loader has always produced. ``replay_open_stack`` used to
+    delegate to ``replay_open_image``, which reads ONE plane -- so a batch over a movie handed every
+    time-series step a 2-D image and each skipped it as "not a (T, H, W) stack" (real-data harness, 1.7.005)."""
+    from pycat.file_io.movie_source import RawCountFrames, open_movie
+    source = open_movie(image_path, channel)
+    return None if source is None else RawCountFrames(source)
 
 
 def _load_time_stack(image_path: Path, channel: int = 0):
@@ -187,9 +186,10 @@ def _session_time_stack(state: dict, image_path: Path, channel: int = 0):
     RGB frame leaves (H, W, 3) there, and taking that for a three-frame movie measured the wrong pixels."""
     image = state.get('image')
     dr = getattr(state.get('data_instance'), 'data_repository', {}) or {}
-    if image is not None and np.asarray(image).ndim == 3 and dr.get('timeseries_n_frames') == np.asarray(image).shape[0]:
-        return np.asarray(image)
-    return _load_time_stack(image_path, channel)
+    if image is not None and np.ndim(image) == 3 and dr.get('timeseries_n_frames') == np.shape(image)[0]:
+        return np.asarray(image)            # these panels' tools take the whole movie: one explicit read
+    stack = _load_time_stack(image_path, channel)
+    return None if stack is None else np.asarray(stack)
 
 
 def _resolve_channel_for_layer(channel_assignment, layer_name_substring: str, default: int = 0) -> int:
