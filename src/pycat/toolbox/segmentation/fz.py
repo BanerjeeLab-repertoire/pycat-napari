@@ -57,6 +57,91 @@ def _weight_mean_color(graph, src, dst, n):
     # Return a dictionary with the calculated weight
     return {'weight': diff}
 
+
+def rag_mean_color_fast(image, labels):
+    """`skimage.graph.rag_mean_color(image, labels, mode='distance')` for a 2-D grayscale image, bit-for-bit:
+    the same networkx graph (node order, adjacency order, edge orientation, attributes, weights), ~6x faster.
+    Returns None outside that case (the caller then uses skimage).
+
+    Why: skimage finds the edges with ``ndi.generic_filter`` calling a Python function at EVERY pixel, then
+    sums colours in an ``np.ndindex`` loop -- 27 % of the cellular time series once CLAHE was compiled (1.7.006).
+
+    The same graph, built differently:
+
+    * skimage scans pixels in C order and each pixel's 3 x 3 footprint in C order, with edge-clamped
+      ('nearest') neighbours, calling ``add_edge(center, value)`` the first time a pair is seen. Here every
+      (pixel, footprint slot) whose neighbour differs is listed with its scan position, and the first sighting
+      of each pair, in scan order, makes the same ``add_edge`` calls in the same order -- so networkx's node
+      and adjacency order, and ``rag.edges`` orientation (which `merge_mean_color_fast` relies on), match.
+    * Colour totals: skimage adds each pixel to a float64 [0, 0, 0] in C order; ``np.bincount`` with weights
+      is that same sequential float64 sum. Mean and weight are computed by skimage's own expressions.
+    * A label with no neighbour makes skimage raise (KeyError); then this returns None and skimage runs.
+    """
+    lab = np.asarray(labels)
+    img = np.asarray(image)
+    if lab.ndim != 2 or img.shape != lab.shape or lab.dtype.kind not in 'iu' or lab.size == 0:
+        return None
+    H, W = lab.shape
+    padded = np.pad(lab, 1, mode='edge')                         # 'nearest' = clamp to the edge
+    centre = lab.ravel()
+    seq_parts, nb_parts, pos_parts = [], [], []
+    for k, (dy, dx) in enumerate(np.ndindex(3, 3)):               # the footprint, in C order
+        if (dy, dx) == (1, 1):
+            continue
+        nb = padded[dy:dy + H, dx:dx + W].ravel()
+        where = np.flatnonzero(nb != centre)
+        pos_parts.append(where)
+        seq_parts.append(where.astype(np.int64) * 9 + k)          # scan position of the sighting
+        nb_parts.append(nb[where])
+    pos = np.concatenate(pos_parts)
+    if not pos.size:
+        return None                                               # one region: skimage raises
+    order = np.argsort(np.concatenate(seq_parts), kind='stable')
+    c = centre[pos].astype(np.int64)[order]
+    v = np.concatenate(nb_parts).astype(np.int64)[order]
+    lo, hi = np.minimum(c, v), np.maximum(c, v)
+    _, first = np.unique(lo * (int(hi.max()) + 1) + hi, return_index=True)
+    first.sort()                                                  # first sighting of each pair, in scan order
+    graph = sk.graph.RAG()
+    for a, b in zip(c[first].tolist(), v[first].tolist(), strict=True):
+        graph.add_edge(np.int64(a), np.int64(b))                  # skimage's node keys are numpy int64
+    present = np.unique(centre)
+    if graph.number_of_nodes() != present.size:
+        return None                                               # a label with no neighbour: skimage raises
+    count = np.bincount(centre, minlength=int(present.max()) + 1)
+    total = np.bincount(centre, weights=img.ravel().astype(np.float64), minlength=count.size)
+    for n in graph:
+        colour = np.array([0, 0, 0], dtype=np.float64)
+        colour += total[n]
+        graph.nodes[n].update({'labels': [n], 'pixel count': int(count[n]), 'total color': colour})
+    for n in graph:
+        graph.nodes[n]['mean color'] = graph.nodes[n]['total color'] / graph.nodes[n]['pixel count']
+    for x, y, d in graph.edges(data=True):
+        d['weight'] = np.linalg.norm(graph.nodes[x]['mean color'] - graph.nodes[y]['mean color'])
+    return graph
+
+
+def label_mean_image(labels, image):
+    """``skimage.color.label2rgb(labels, image, kind='avg', bg_label=0)[..., 0]`` for a grayscale image,
+    bit-for-bit, ~25x faster: every label's pixels set to that label's mean, label 0 to 0, dtype of ``image``.
+
+    skimage builds a full-image mask per label (``(labels == l).nonzero()``, thousands per crop); here the
+    pixels are grouped once by a stable sort, so each label's values come out in the same C order, are copied
+    into a fresh array as ``image[mask]`` does, and take the same ``.mean(axis=0)`` -- the same pairwise sum."""
+    lab = np.asarray(labels)
+    img = np.asarray(image)
+    flat = lab.ravel()
+    order = np.argsort(flat, kind='stable')                      # grouped by label, C order within a label
+    grouped = flat[order]
+    values = img.ravel()[order]
+    starts = np.flatnonzero(np.r_[True, grouped[1:] != grouped[:-1]])
+    ends = np.r_[starts[1:], grouped.size]
+    out = np.zeros(lab.size, dtype=img.dtype)
+    for s, e in zip(starts.tolist(), ends.tolist(), strict=True):
+        if grouped[s] != 0:                                      # bg_label=0 keeps bg_color 0
+            out[order[s:e]] = values[s:e].copy().mean(axis=0)
+    return out.reshape(lab.shape)
+
 class _LazyMeanColourMerge:
     """State for `merge_mean_color_fast`. See that function for why each piece is exact."""
 
@@ -309,7 +394,9 @@ def felzenszwalb_segmentation_and_merging(image, scale=7.0, sigma=0.5, min_size=
     # `merge_hierarchical` merges edges whose weight is BELOW `thresh`, which is only correct for a distance
     # graph. (A previous version built a 'similarity' graph here -- large = alike -- so essentially nothing
     # merged and the advertised merge step was a silent no-op.)
-    g = sk.graph.rag_mean_color(img, segments_fz, mode='distance')
+    g = rag_mean_color_fast(img, segments_fz)
+    if g is None:
+        g = sk.graph.rag_mean_color(img, segments_fz, mode='distance')
 
     # Merge threshold in the SAME mean-intensity-difference units as the edge weights: a fraction (`merge_tol`)
     # of the image's dynamic range. img is float32-normalised, so this is a small sub-1 value; adjacent
@@ -328,8 +415,7 @@ def felzenszwalb_segmentation_and_merging(image, scale=7.0, sigma=0.5, min_size=
 
     # Convert the merged segment labels into a segmented image with averaged colors
     # The `label2rgb` function assigns the average color of a segment to all its pixels
-    merged_fz = sk.color.label2rgb(labels, img, kind='avg', bg_label=0)
-    segmented_img = merged_fz[..., 0]  # Extract the grayscale channel for simplicity
+    segmented_img = label_mean_image(labels, img)  # = label2rgb(labels, img, kind='avg', bg_label=0)[..., 0]
 
     # Convert the segmented image back to the original input data type for consistency with the input
     segmented_img = dtype_conversion_func(segmented_img, output_bit_depth=input_dtype)

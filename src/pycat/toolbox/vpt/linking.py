@@ -104,15 +104,14 @@ def estimate_linking_distance_um(bead_stack, coords_by_frame=None,
         except Exception:  # broad-ok: scientific_result — returns NaN on Gaussian-fit failure — an honest missing width, not a fabricated value
             return np.nan
 
-    # Materialise only the projection window (small), not the whole movie.
-    try:
-        arr = np.asarray(materialize_stack(bead_stack))
-    except Exception:
-        arr = np.asarray(bead_stack)
-    if arr.ndim == 2:
-        arr = arr[None]
-    T, H, W = arr.shape
+    # Read only the projection window (the first `win` frames), not the whole movie -- frame 0 and their
+    # max are all this uses (float32, as materialize_stack converts each frame).
+    if np.ndim(bead_stack) == 2:
+        bead_stack = np.asarray(bead_stack)[None]
+    T = len(bead_stack)
     win = int(min(max(2, window), T))
+    arr = np.stack([np.asarray(bead_stack[t]).astype(np.float32) for t in range(win)])
+    H, W = arr.shape[1:]
 
     # Sample bead centres.
     centres = []

@@ -41,6 +41,7 @@ from pycat.utils.math_utils import remove_outliers_iqr
 # functions in this module (cell_analysis_func, puncta_analysis_func) stay testable
 # headlessly.
 from pycat.toolbox.image_processing_tools import apply_rescale_intensity
+from pycat.toolbox.fast_glcm import glcm_properties
 from pycat.kernel import OperationService
 
 
@@ -142,7 +143,8 @@ def calculate_glcm_features(image, object_size, roi_mask=None, min_object_size=3
     # edge otherwise contaminate the texture — a uniform object used to report a large, spurious contrast).
     glcm = _masked_graycomatrix(cropped_image, cropped_mask, distances, angles)
     properties = ['contrast', 'dissimilarity', 'homogeneity', 'ASM', 'energy', 'correlation']
-    features_values = {prop: sk.feature.graycoprops(glcm, prop).mean(axis=(0, 1)) for prop in properties}
+    glcm_props = glcm_properties(glcm)      # skimage's graycoprops for all six at once, same floats (fast_glcm)
+    features_values = {prop: glcm_props[prop].mean(axis=(0, 1)) for prop in properties}
 
     # Convert features to DataFrame
     features_df = pd.DataFrame([features_values])

@@ -117,13 +117,16 @@ def masks_from_shapes(shapes_layer, image_shape: tuple):
 # ---------------------------------------------------------------------------
 
 def extract_roi_intensity(stack: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Per-frame mean intensity within a mask: sum(frame*mask)/sum(mask)."""
-    stack = np.asarray(stack)
+    """Per-frame mean intensity within a mask: sum(frame*mask)/sum(mask).
+
+    ``stack`` is anything indexable by frame (an array or a lazy movie): it is read one frame at a time, so the
+    movie is never held in memory -- only the per-frame means are (1.7.006)."""
     m = np.asarray(mask) > 0
     denom = m.sum()
+    n_frames = len(stack)
     if denom == 0:
-        return np.zeros(stack.shape[0])
-    return np.array([np.sum(stack[i] * m) / denom for i in range(stack.shape[0])])
+        return np.zeros(n_frames)
+    return np.array([np.sum(np.asarray(stack[i]) * m) / denom for i in range(n_frames)])
 
 
 def estimate_bleach_depth(time: np.ndarray, bl_intensity: np.ndarray,
@@ -737,10 +740,10 @@ def run_frap_analysis(
     -------
     dict with time, raw curves, corrected/normalized curves, and the fit.
     """
-    stack = np.asarray(recovery_stack)
-    if stack.ndim == 2:
-        stack = stack[np.newaxis, ...]
-    n_frames = stack.shape[0]
+    stack = recovery_stack                      # read frame by frame (extract_roi_intensity), never whole
+    if np.ndim(stack) == 2:
+        stack = np.asarray(stack)[np.newaxis, ...]
+    n_frames = len(stack)
 
     time = frame_interval_s * np.arange(n_frames) + time_lag_s
 
@@ -798,9 +801,9 @@ def run_frap_analysis(
     intensity_0 = estimate_bleach_depth(time, corrected_bl, n_spline_points)
 
     if prebleach_stack is not None:
-        pre = np.asarray(prebleach_stack)
-        if pre.ndim == 2:
-            pre = pre[np.newaxis, ...]
+        pre = prebleach_stack
+        if np.ndim(pre) == 2:
+            pre = np.asarray(pre)[np.newaxis, ...]
         pre_int = extract_roi_intensity(pre, bleach_mask)
         prebleach = float(np.mean(pre_int))
     else:

@@ -36,7 +36,7 @@ def replay_vpt_segment_host(state: dict, image_path: Path, params: dict, output_
         print(f"[PyCAT Batch]   VPT host segmentation skipped for {image_path.name}: the recorded host layer "
               f"'{params.get('host_channel')}' is not in this file.")
         return
-    labeled = OperationService.produce('host_segment', {'host_image': np.asarray(img)},
+    labeled = OperationService.produce('host_segment', {'host_image': img},     # a movie streams (running max)
                                        {'method': params.get('method', 'otsu')})
     eroded = OperationService.produce('host_erode', {'labeled_mask': labeled},
                                       {'erosion_px': params.get('erosion_px', 5)})
@@ -179,8 +179,8 @@ def replay_vpt_microrheology(state: dict, image_path: Path, params: dict, output
                       if params.get('drift_mode') == 'measured' else tracks)
     else:
         # A recording with only this step: the self-contained chain from the raw bead movie.
-        stack = np.asarray(state.get('image'))      # the WHOLE (T, H, W) movie — detect_beads_stack streams it
-        if stack.ndim != 3 or stack.shape[0] < 2:
+        stack = state.get('image')                  # the lazy (T, H, W) movie — detect_beads_stack streams it
+        if stack is None or np.ndim(stack) != 3 or len(stack) < 2:
             _refuse("VPT needs a time stack (T, H, W) with at least 2 frames")
             return
         beads = OperationService.produce('bead_detect', {'bead_stack': stack},

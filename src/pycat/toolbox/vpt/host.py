@@ -47,12 +47,15 @@ def segment_host_condensate(
     labeled_mask : 2D int array — connected components of the host phase,
         one integer label per distinct condensate.
     """
-    img = np.asarray(host_image)
-    if img.ndim == 3:
-        # Max-projection across time gives a stable host footprint
-        proj = img.max(axis=0)
+    if np.ndim(host_image) == 3:
+        # Max-projection across time gives a stable host footprint -- a running max, one frame at a time, so a
+        # host MOVIE is never held whole (max is order-free: the same projection as img.max(axis=0)).
+        proj = None
+        for t in range(len(host_image)):
+            frame = np.asarray(host_image[t])
+            proj = frame.copy() if proj is None else np.maximum(proj, frame, out=proj)
     else:
-        proj = img
+        proj = np.asarray(host_image)
     proj = proj.astype(np.float32)
 
     # Normalise to [0,1] for stable thresholding

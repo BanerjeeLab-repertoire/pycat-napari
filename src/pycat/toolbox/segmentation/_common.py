@@ -6,6 +6,7 @@ require it. Moved VERBATIM; imported by the watershed and puncta-refinement fami
 from __future__ import annotations
 
 import numpy as np
+import scipy.stats as stats
 import skimage as sk
 
 
@@ -25,3 +26,15 @@ def _to_uint16_safe(image):
         return np.zeros_like(arr, dtype=np.uint16)
     normed = (arr - mn) / (mx - mn)
     return sk.util.img_as_uint(normed)
+
+
+def _kurtosis_condition(img_pixels, processed_pixels, threshold):
+    """``kurtosis(img) < threshold or kurtosis(processed) < threshold`` (scipy's Fisher kurtosis).
+
+    That kurtosis is ``m4 / m2**2 - 3`` with ``m4 >= m2**2``, so it is never below -2 (a constant region is NaN,
+    -3 in old scipy, and the callers have already dropped those at std < 2). At a threshold of -3 or lower --
+    the default everywhere -- the condition cannot hold, and the two scipy calls per object are skipped: ~4 500
+    per 2048 x 2048 frame, mostly scipy's argument-checking wrapper (1.7.006)."""
+    if threshold <= -3.0:
+        return False
+    return stats.kurtosis(img_pixels) < threshold or stats.kurtosis(processed_pixels) < threshold

@@ -13,7 +13,6 @@ import math
 import numpy as np
 import skimage as sk
 import scipy.ndimage as ndi
-import scipy.stats as stats
 import pandas as pd
 from pycat.utils.object_ref import normalise_bbox_columns
 from pycat.utils.math_utils import remove_outliers_iqr
@@ -22,7 +21,7 @@ from pycat.utils.notify import show_warning as napari_show_warning
 from pycat.toolbox.label_and_mask_tools import binary_morph_operation
 from pycat.utils.general_utils import dtype_conversion_func
 from pycat.utils.tag_registry import tags_layer
-from pycat.toolbox.segmentation._common import _to_uint16_safe
+from pycat.toolbox.segmentation._common import _kurtosis_condition, _to_uint16_safe
 from pycat.toolbox.segmentation.watershed import apply_watershed_labeling
 
 
@@ -35,6 +34,7 @@ _PYCAT_REFINE_DEBUG = False
 # original implementation (used by the Segmentation Speed Comparison widget for
 # A/B timing and equivalence checks).
 _PYCAT_REFINE_FAST = True
+
 
 def _refine_debug_enabled():
     if _PYCAT_REFINE_DEBUG:
@@ -377,9 +377,6 @@ def puncta_refinement_filtering_func(original_img, processed_img, puncta_mask, c
             refined_puncta_mask[labeled_puncta_mask == label] = 0
             continue
 
-        # Calculate the kurtosis of the pixel distributions in the mask
-        img_object_kurtosis = stats.kurtosis(img_local_pixels)
-        processed_object_kurtosis = stats.kurtosis(processed_local_pixels)
         # Calculate the mean and std dev of the pixel distributions in the masks
         img_object_mean = np.mean(img_object_pixels)
         processed_object_mean = np.mean(processed_object_pixels)
@@ -427,7 +424,7 @@ def puncta_refinement_filtering_func(original_img, processed_img, puncta_mask, c
         # Setup global intensity based conditions
         cell_intensity_condition = img_object_mean < cell_bg_mean
         # Setup kurtosis based conditions
-        kurtosis_condition = img_object_kurtosis < kurtosis_threshold or processed_object_kurtosis < kurtosis_threshold
+        kurtosis_condition = _kurtosis_condition(img_local_pixels, processed_local_pixels, kurtosis_threshold)
         # Setup area based conditions.
         # Large objects are only rejected here if they are ALSO irregularly
         # shaped (low solidity). A genuine large/coarsened condensate is a
@@ -597,8 +594,6 @@ def puncta_refinement_filtering_func_fast(original_img, processed_img, puncta_ma
             refined_puncta_mask[labeled_puncta_mask == label] = 0
             continue
 
-        img_object_kurtosis = stats.kurtosis(img_local_pixels)
-        processed_object_kurtosis = stats.kurtosis(processed_local_pixels)
         img_object_mean = np.mean(img_object_pixels)
         processed_object_mean = np.mean(processed_object_pixels)
         gradient_object_mean = np.mean(gradient_object_pixels)
@@ -630,7 +625,7 @@ def puncta_refinement_filtering_func_fast(original_img, processed_img, puncta_ma
             processed_object_mean < (processed_local_bg_mean + intensity_hwhm_scale*processed_local_bg_std)
         ) and not is_large_object
         cell_intensity_condition = img_object_mean < cell_bg_mean
-        kurtosis_condition = img_object_kurtosis < kurtosis_threshold or processed_object_kurtosis < kurtosis_threshold
+        kurtosis_condition = _kurtosis_condition(img_local_pixels, processed_local_pixels, kurtosis_threshold)
         # See puncta_refinement_filtering_func for the rationale: large
         # objects are only rejected if they're also irregularly shaped.
         is_undersized = _area < min_area

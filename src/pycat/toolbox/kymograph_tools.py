@@ -5,7 +5,7 @@ profile half already exists (`intensity_profile_tools.line_profile`); the value 
 time-stacking **safely** and (b) pairing it with existing measurements.
 
 **The traps:**
-- **Lazy-stack collapse.** The stack is read with `materialize_stack`, never `np.asarray` — a lazy
+- **Lazy-stack collapse.** The stack is read frame by frame (`stack[i]`), never `np.asarray` — a lazy
   time-series `__array__` returns FRAME 0 only, and a kymograph is a time-axis tool, so this is the worst
   place to hit that landmine. Guarded by a test.
 - **Units.** Axes are labelled in real units (µm along the line, seconds/µm along time/depth) ONLY when
@@ -53,23 +53,20 @@ def _resolve_line(line):
 def kymograph(stack, line, *, axis='time', width_px=1, reduce='mean',
               pixel_size_um=None, frame_interval_s=None) -> Kymograph:
     """Sample intensity along ``line`` in every frame of a (T/Z, Y, X) ``stack`` and stack the profiles
-    into a (position × time/depth) image. The stack is **materialized safely** (never collapsed to frame
-    0). Axes are labelled in µm / seconds when the calibration is supplied, px / frame otherwise — the
-    ``units`` field records which. ``width_px`` averages a perpendicular band (its width is recorded)."""
+    into a (position × time/depth) image. The stack is read **one frame at a time** (never collapsed to
+    frame 0, never held whole -- only the profiles are). Axes are labelled in µm / seconds when the
+    calibration is supplied, px / frame otherwise — the ``units`` field records which. ``width_px``
+    averages a perpendicular band (its width is recorded)."""
     from skimage.measure import profile_line
-    try:
-        from pycat.file_io.stack_access import materialize_stack
-        arr = np.asarray(materialize_stack(stack))
-    except Exception:
-        arr = np.asarray(stack)
-    if arr.ndim != 3:
-        raise ValueError(f"kymograph needs a 3-D (T/Z, Y, X) stack; got shape {arr.shape}")
+    if np.ndim(stack) != 3:
+        raise ValueError(f"kymograph needs a 3-D (T/Z, Y, X) stack; got shape {np.shape(stack)}")
 
     start_yx, end_yx = _resolve_line(line)
     reduce_fn = {'mean': np.mean, 'max': np.max, 'sum': np.sum}.get(reduce, np.mean)
-    cols = [profile_line(arr[i].astype(float), tuple(start_yx), tuple(end_yx),
-                         linewidth=max(1, int(width_px)), mode='reflect', reduce_func=reduce_fn)
-            for i in range(arr.shape[0])]
+    # each frame as float32 (materialize_stack's conversion), then float64 for the profile, as before
+    cols = [profile_line(np.asarray(stack[i]).astype(np.float32).astype(float), tuple(start_yx),
+                         tuple(end_yx), linewidth=max(1, int(width_px)), mode='reflect', reduce_func=reduce_fn)
+            for i in range(len(stack))]
     length = min(len(c) for c in cols)                     # guard against off-by-one length drift
     kymo = np.array([c[:length] for c in cols]).T          # (position, time/depth)
 

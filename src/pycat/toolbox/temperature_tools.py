@@ -365,11 +365,10 @@ def guess_clear_frame(stack: np.ndarray, flatness_cov_threshold: float = 0.15):
         cov        : float — coefficient of variation of the candidate frame
         threshold  : float — the CoV threshold used
     """
-    stack = np.asarray(stack, dtype=np.float32)
-    n = stack.shape[0]
+    n = len(stack)                               # one frame at a time: the movie is never held whole
     covs = np.empty(n, dtype=np.float64)
     for i in range(n):
-        f = stack[i]
+        f = np.asarray(stack[i], dtype=np.float32)
         mean = float(f.mean())
         covs[i] = (float(f.std()) / mean) if mean > 1e-9 else float('inf')
     idx = int(np.argmin(covs))
@@ -524,6 +523,22 @@ def reference_subtraction(stack, reference, mode='brightfield',
     return (corrected[0] if single else corrected), info
 
 
+class _Float32Frames:
+    """``stack`` read one frame at a time as float32 -- the frames ``np.asarray(stack).astype(np.float32)``
+    would hold, without holding them."""
+
+    def __init__(self, stack):
+        self._stack = stack
+        self.shape = tuple(int(v) for v in np.shape(stack)) if hasattr(stack, 'shape') else             (len(stack),) + np.shape(stack[0])
+        self.ndim = len(self.shape)
+
+    def __len__(self):
+        return self.shape[0]
+
+    def __getitem__(self, i):
+        return np.asarray(self._stack[i]).astype(np.float32)
+
+
 def entropy_turbidity_curve(
     stack: np.ndarray,
     temperatures: np.ndarray,
@@ -553,17 +568,25 @@ def entropy_turbidity_curve(
         frame, temperature_C, entropy, entropy_corrected, image_mean,
         focus_score
     """
-    stack = np.asarray(stack).astype(np.float32)
-    n = stack.shape[0]
+    stack = _Float32Frames(stack)               # streamed: only the per-frame numbers are kept (1.7.006)
+    n = len(stack)
 
     if subtract_first_frame:
+        # apply_static_pattern_correction frame by frame: frame - reference + mean(reference). Its rebuilt
+        # reference frame is not needed -- that frame's numbers are replaced by its neighbours' below.
         ref = int(np.clip(reference_frame_index, 0, n - 1))
-        work = apply_static_pattern_correction(stack, ref)
+        reference = stack[ref]
+        mean_ref = float(reference.mean())
+        work_frame = lambda i: (stack[i] - reference + mean_ref).astype(np.float32)  # noqa: E731
     else:
-        work = stack
+        work_frame = stack.__getitem__
 
-    ent  = np.array([frame_entropy(work[i], bins) for i in range(n)])
-    mean = np.array([float(work[i].mean()) for i in range(n)])
+    ent = np.empty(n)
+    mean = np.empty(n)
+    for i in range(n):
+        w = work_frame(i)
+        ent[i] = frame_entropy(w, bins)
+        mean[i] = float(w.mean())
     foc  = focus_scores(stack)
 
     if subtract_first_frame:

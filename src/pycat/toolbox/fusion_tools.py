@@ -451,11 +451,11 @@ def looks_brightfield(stack: np.ndarray, n_sample: int = 8) -> bool:
     brightfield the background sits mid-range and droplets show as a dark rim inside a bright halo. So
     the background (median) position within the robust range separates them: ~0.0-0.1 for
     fluorescence, ~0.3-0.6 for brightfield (0.46 on the C-Trap poly(rA) movie)."""
-    stack = np.asarray(stack)
-    idx = np.linspace(0, stack.shape[0] - 1, min(n_sample, stack.shape[0])).astype(int)
+    n = len(stack)                               # samples n_sample frames; never reads the whole movie
+    idx = np.linspace(0, n - 1, min(n_sample, n)).astype(int)
     pos = []
     for i in idx:
-        f = stack[i].astype(np.float64)
+        f = np.asarray(stack[i]).astype(np.float64)
         lo, med, hi = np.percentile(f, [0.5, 50, 99.5])
         if hi > lo:
             pos.append((med - lo) / (hi - lo))
@@ -550,8 +550,7 @@ def aspect_ratio_signal(
     """
     import skimage as sk
 
-    stack = np.asarray(stack)
-    if stack.ndim != 3:
+    if np.ndim(stack) != 3:                      # read frame by frame below: the movie is never held whole
         raise ValueError("Aspect-ratio fusion signal requires a (T,H,W) stack.")
 
     method = threshold_method.lower()
@@ -560,16 +559,17 @@ def aspect_ratio_signal(
     thr_fn = {'triangle': sk.filters.threshold_triangle,
               'li': sk.filters.threshold_li}.get(method, sk.filters.threshold_otsu)
 
-    n = stack.shape[0]
+    n = len(stack)
     ar = np.full(n, np.nan)
     area = np.full(n, np.nan)
     n_obj = np.zeros(n, dtype=int)
     radii = [[] for _ in range(n)]
     for i in range(n):
+        frame = np.asarray(stack[i])
         if method == 'brightfield':
-            mask = brightfield_droplet_mask(stack[i])
+            mask = brightfield_droplet_mask(frame)
         else:
-            mask = _threshold_mask(stack[i], thr_fn)
+            mask = _threshold_mask(frame, thr_fn)
         if mask is None:
             continue
         whole = sk.measure.regionprops(mask.astype(np.uint8))[0]
